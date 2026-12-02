@@ -44,7 +44,7 @@ import hudson.model.*;
 import org.jenkinsci.plugins.workflow.steps.StepContext;
 import org.jenkinsci.plugins.workflow.steps.SynchronousNonBlockingStepExecution;
 
-import jakarta.annotation.Nonnull;
+import javax.annotation.Nonnull;
 import java.util.HashMap;
 
 

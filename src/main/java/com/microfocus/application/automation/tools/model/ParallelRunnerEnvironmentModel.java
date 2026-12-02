@@ -44,7 +44,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.kohsuke.stapler.DataBoundConstructor;
 import org.kohsuke.stapler.QueryParameter;
 
-import jakarta.annotation.Nonnull;
+import javax.annotation.Nonnull;
 import java.util.*;
 
 /**

@@ -36,7 +36,7 @@
  */
 package com.microfocus.application.automation.tools.sv.runner;
 
-import jakarta.annotation.Nonnull;
+import javax.annotation.Nonnull;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.util.Date;

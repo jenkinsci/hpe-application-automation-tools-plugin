@@ -49,7 +49,7 @@ import java.util.Properties;
 import java.util.stream.Collectors;
 import org.apache.commons.lang3.StringUtils;
 import org.kohsuke.stapler.DataBoundConstructor;
-import jakarta.annotation.Nonnull;
+import javax.annotation.Nonnull;
 
 public class RunFromAlmModel extends AbstractDescribableImpl<RunFromAlmModel> {
 

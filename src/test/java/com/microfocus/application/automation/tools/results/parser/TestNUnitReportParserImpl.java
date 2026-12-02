@@ -40,8 +40,12 @@ import java.io.InputStream;
 import java.util.List;
 
 import com.microfocus.application.automation.tools.results.parser.nunit.NUnitReportParserImpl;
+import com.microfocus.application.automation.tools.results.parser.nunit.ObjectFactory;
+import com.microfocus.application.automation.tools.results.parser.nunit.ResultType;
 import com.microfocus.application.automation.tools.results.service.almentities.AlmTestSet;
+import jakarta.xml.bind.JAXBContext;
 import org.junit.Assert;
+import org.junit.Test;
 
 @SuppressWarnings({"squid:S2699","squid:S3658"})
 public class TestNUnitReportParserImpl {
@@ -53,6 +57,19 @@ public class TestNUnitReportParserImpl {
 		List<AlmTestSet> testsets = parser.parseTestSets(in, "NUnit", "Selenium");
 		Assert.assertEquals(1, testsets.size());
 		Assert.assertEquals("NUnit_Test1.dll_ExampleTestOfNUnit", testsets.get(0).getName());
+	}
+
+	@Test
+	public void testFactoryPreservesLegacySignaturesAndJakartaDeclarations() throws Exception {
+		ObjectFactory factory = new ObjectFactory();
+		ResultType results = new ResultType();
+		Assert.assertEquals(javax.xml.bind.JAXBElement.class, factory.createMessage("message").getClass());
+		Assert.assertEquals(javax.xml.bind.JAXBElement.class, factory.createTestResults(results).getClass());
+		Assert.assertEquals(javax.xml.bind.JAXBElement.class, factory.createStackTrace("trace").getClass());
+		Assert.assertEquals("message", factory.createJakartaMessage("message").getName().getLocalPart());
+		Assert.assertEquals("test-results", factory.createJakartaTestResults(results).getName().getLocalPart());
+		Assert.assertEquals("stack-trace", factory.createJakartaStackTrace("trace").getName().getLocalPart());
+		Assert.assertNotNull(JAXBContext.newInstance(ObjectFactory.class));
 	}
 
 }

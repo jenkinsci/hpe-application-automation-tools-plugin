@@ -41,7 +41,7 @@ import hudson.Extension;
 import hudson.model.AbstractDescribableImpl;
 import hudson.model.Descriptor;
 import org.kohsuke.stapler.DataBoundConstructor;
-import jakarta.annotation.Nonnull;
+import javax.annotation.Nonnull;
 
 /**
  * An additional attribute in the controller runtime's settings consists of: name, value and

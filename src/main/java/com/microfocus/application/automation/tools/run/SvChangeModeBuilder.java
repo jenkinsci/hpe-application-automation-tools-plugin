@@ -36,7 +36,7 @@
  */
 package com.microfocus.application.automation.tools.run;
 
-import jakarta.annotation.Nonnull;
+import javax.annotation.Nonnull;
 import java.io.PrintStream;
 import java.util.Collection;
 import java.util.logging.Level;

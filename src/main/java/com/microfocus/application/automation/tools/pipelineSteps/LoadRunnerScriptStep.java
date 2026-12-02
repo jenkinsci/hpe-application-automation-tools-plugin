@@ -53,7 +53,7 @@ import org.jenkinsci.plugins.workflow.steps.AbstractSynchronousNonBlockingStepEx
 import org.jenkinsci.plugins.workflow.steps.StepContextParameter;
 import org.kohsuke.stapler.DataBoundConstructor;
 
-import jakarta.annotation.Nonnull;
+import javax.annotation.Nonnull;
 import jakarta.inject.Inject;
 import java.io.IOException;
 import java.util.logging.Logger;

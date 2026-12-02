@@ -57,7 +57,7 @@ import org.kohsuke.stapler.AncestorInPath;
 import org.kohsuke.stapler.DataBoundConstructor;
 import org.kohsuke.stapler.QueryParameter;
 
-import jakarta.annotation.Nonnull;
+import javax.annotation.Nonnull;
 import jakarta.servlet.ServletException;
 import java.io.IOException;
 import java.util.List;

@@ -45,7 +45,7 @@ import org.kohsuke.stapler.DataBoundConstructor;
 import org.kohsuke.stapler.DataBoundSetter;
 import org.kohsuke.stapler.QueryParameter;
 
-import jakarta.annotation.Nonnull;
+import javax.annotation.Nonnull;
 
 public class RerunSettingsModel extends AbstractDescribableImpl<RerunSettingsModel> {
     private String test;

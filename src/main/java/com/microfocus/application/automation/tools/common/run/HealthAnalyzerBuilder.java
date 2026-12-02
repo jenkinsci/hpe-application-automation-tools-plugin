@@ -50,7 +50,7 @@ import jenkins.tasks.SimpleBuildStep;
 import org.jenkinsci.Symbol;
 import org.kohsuke.stapler.DataBoundConstructor;
 
-import jakarta.annotation.Nonnull;
+import javax.annotation.Nonnull;
 import java.io.IOException;
 import java.util.List;
 

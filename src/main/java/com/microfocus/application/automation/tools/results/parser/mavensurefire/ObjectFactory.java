@@ -128,29 +128,50 @@ public class ObjectFactory {
     }
 
     /**
-     * Create an instance of {@link JAXBElement }{@code <}{@link String }{@code >}}
+     * Create an instance of {@link javax.xml.bind.JAXBElement }{@code <}{@link String }{@code >}}
      * 
      */
+    public javax.xml.bind.JAXBElement<String> createSystemOut(String value) {
+        return new javax.xml.bind.JAXBElement<String>(_SystemOut_QNAME, String.class, null, value);
+    }
+
+    /**
+     * Create a Jakarta JAXB element for system-out.
+     */
     @XmlElementDecl(namespace = "", name = "system-out")
-    public JAXBElement<String> createSystemOut(String value) {
+    public JAXBElement<String> createJakartaSystemOut(String value) {
         return new JAXBElement<String>(_SystemOut_QNAME, String.class, null, value);
     }
 
     /**
-     * Create an instance of {@link JAXBElement }{@code <}{@link String }{@code >}}
+     * Create an instance of {@link javax.xml.bind.JAXBElement }{@code <}{@link String }{@code >}}
      * 
      */
+    public javax.xml.bind.JAXBElement<String> createSkipped(String value) {
+        return new javax.xml.bind.JAXBElement<String>(_Skipped_QNAME, String.class, null, value);
+    }
+
+    /**
+     * Create a Jakarta JAXB element for skipped.
+     */
     @XmlElementDecl(namespace = "", name = "skipped")
-    public JAXBElement<String> createSkipped(String value) {
+    public JAXBElement<String> createJakartaSkipped(String value) {
         return new JAXBElement<String>(_Skipped_QNAME, String.class, null, value);
     }
 
     /**
-     * Create an instance of {@link JAXBElement }{@code <}{@link String }{@code >}}
+     * Create an instance of {@link javax.xml.bind.JAXBElement }{@code <}{@link String }{@code >}}
      * 
      */
+    public javax.xml.bind.JAXBElement<String> createSystemErr(String value) {
+        return new javax.xml.bind.JAXBElement<String>(_SystemErr_QNAME, String.class, null, value);
+    }
+
+    /**
+     * Create a Jakarta JAXB element for system-err.
+     */
     @XmlElementDecl(namespace = "", name = "system-err")
-    public JAXBElement<String> createSystemErr(String value) {
+    public JAXBElement<String> createJakartaSystemErr(String value) {
         return new JAXBElement<String>(_SystemErr_QNAME, String.class, null, value);
     }
 

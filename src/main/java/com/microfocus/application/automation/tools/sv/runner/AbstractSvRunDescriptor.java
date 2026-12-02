@@ -36,7 +36,7 @@
  */
 package com.microfocus.application.automation.tools.sv.runner;
 
-import jakarta.annotation.Nonnull;
+import javax.annotation.Nonnull;
 
 import com.cloudbees.plugins.credentials.common.StandardListBoxModel;
 import com.microfocus.application.automation.tools.model.SvServerSettingsModel;

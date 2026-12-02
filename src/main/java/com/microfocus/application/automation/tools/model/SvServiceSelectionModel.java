@@ -36,7 +36,7 @@
  */
 package com.microfocus.application.automation.tools.model;
 
-import jakarta.annotation.Nonnull;
+import javax.annotation.Nonnull;
 
 import java.io.Serializable;
 

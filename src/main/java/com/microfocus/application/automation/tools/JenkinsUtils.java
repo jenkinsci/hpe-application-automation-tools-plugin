@@ -40,7 +40,7 @@ import edu.umd.cs.findbugs.annotations.CheckForNull;
 import hudson.FilePath;
 import hudson.model.*;
 import org.jenkinsci.plugins.workflow.util.StaplerReferer;
-import jakarta.annotation.Nonnull;
+import javax.annotation.Nonnull;
 import java.util.Objects;
 
 public final class JenkinsUtils {
