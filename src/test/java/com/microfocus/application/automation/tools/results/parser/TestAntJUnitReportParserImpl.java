@@ -39,9 +39,12 @@ package com.microfocus.application.automation.tools.results.parser;
 import java.io.InputStream;
 import java.util.List;
 
+import jakarta.xml.bind.JAXBContext;
 import org.junit.Assert;
+import org.junit.Test;
 
 import com.microfocus.application.automation.tools.results.parser.antjunit.AntJUnitReportParserImpl;
+import com.microfocus.application.automation.tools.results.parser.antjunit.ObjectFactory;
 import com.microfocus.application.automation.tools.results.service.almentities.AlmTestSet;
 @SuppressWarnings("squid:S2698")
 public class TestAntJUnitReportParserImpl {
@@ -54,5 +57,17 @@ public class TestAntJUnitReportParserImpl {
 		Assert.assertEquals(testsets.size(), 1);
 		Assert.assertEquals("TestProg1Prj1Test1", testsets.get(0).getName()  );
 	}   
+
+	@Test
+	public void testFactoryPreservesLegacySignaturesAndJakartaDeclarations() throws Exception {
+		ObjectFactory factory = new ObjectFactory();
+		Assert.assertEquals(javax.xml.bind.JAXBElement.class, factory.createSystemOut("out").getClass());
+		Assert.assertEquals(javax.xml.bind.JAXBElement.class, factory.createSkipped("skip").getClass());
+		Assert.assertEquals(javax.xml.bind.JAXBElement.class, factory.createSystemErr("err").getClass());
+		Assert.assertEquals("system-out", factory.createJakartaSystemOut("out").getName().getLocalPart());
+		Assert.assertEquals("skipped", factory.createJakartaSkipped("skip").getName().getLocalPart());
+		Assert.assertEquals("system-err", factory.createJakartaSystemErr("err").getName().getLocalPart());
+		Assert.assertNotNull(JAXBContext.newInstance(ObjectFactory.class));
+	}
 
 }

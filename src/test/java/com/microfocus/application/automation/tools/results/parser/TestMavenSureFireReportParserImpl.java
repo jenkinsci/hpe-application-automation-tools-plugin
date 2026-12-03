@@ -40,8 +40,11 @@ import java.io.InputStream;
 import java.util.List;
 
 import com.microfocus.application.automation.tools.results.parser.mavensurefire.MavenSureFireReportParserImpl;
+import com.microfocus.application.automation.tools.results.parser.mavensurefire.ObjectFactory;
 import com.microfocus.application.automation.tools.results.service.almentities.AlmTestSet;
+import jakarta.xml.bind.JAXBContext;
 import org.junit.Assert;
+import org.junit.Test;
 
 
 public class TestMavenSureFireReportParserImpl {
@@ -54,6 +57,18 @@ public class TestMavenSureFireReportParserImpl {
 		assert (testsets.size () == 1);
 		AlmTestSet testset = testsets.get(0);
 		Assert.assertEquals("com.demoapp.demo.AppTest", testset.getName());
+	}
+
+	@Test
+	public void testFactoryPreservesLegacySignaturesAndJakartaDeclarations() throws Exception {
+		ObjectFactory factory = new ObjectFactory();
+		Assert.assertEquals(javax.xml.bind.JAXBElement.class, factory.createSystemOut("out").getClass());
+		Assert.assertEquals(javax.xml.bind.JAXBElement.class, factory.createSkipped("skip").getClass());
+		Assert.assertEquals(javax.xml.bind.JAXBElement.class, factory.createSystemErr("err").getClass());
+		Assert.assertEquals("system-out", factory.createJakartaSystemOut("out").getName().getLocalPart());
+		Assert.assertEquals("skipped", factory.createJakartaSkipped("skip").getName().getLocalPart());
+		Assert.assertEquals("system-err", factory.createJakartaSystemErr("err").getName().getLocalPart());
+		Assert.assertNotNull(JAXBContext.newInstance(ObjectFactory.class));
 	}
 
 }

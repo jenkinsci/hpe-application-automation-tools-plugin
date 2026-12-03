@@ -44,7 +44,7 @@
 
 package com.microfocus.application.automation.tools.results.parser.nunit;
 
-import javax.xml.bind.JAXBElement;
+import jakarta.xml.bind.JAXBElement;
 import jakarta.xml.bind.annotation.XmlElementDecl;
 import jakarta.xml.bind.annotation.XmlRegistry;
 import javax.xml.namespace.QName;
@@ -143,29 +143,50 @@ public class ObjectFactory {
     }
 
     /**
-     * Create an instance of {@link JAXBElement }{@code <}{@link String }{@code >}}
+     * Create an instance of {@link javax.xml.bind.JAXBElement }{@code <}{@link String }{@code >}}
      * 
      */
+    public javax.xml.bind.JAXBElement<String> createMessage(String value) {
+        return new javax.xml.bind.JAXBElement<String>(_Message_QNAME, String.class, null, value);
+    }
+
+    /**
+     * Create a Jakarta JAXB element for message.
+     */
     @XmlElementDecl(namespace = "", name = "message")
-    public JAXBElement<String> createMessage(String value) {
+    public JAXBElement<String> createJakartaMessage(String value) {
         return new JAXBElement<String>(_Message_QNAME, String.class, null, value);
     }
 
     /**
-     * Create an instance of {@link JAXBElement }{@code <}{@link ResultType }{@code >}}
+     * Create an instance of {@link javax.xml.bind.JAXBElement }{@code <}{@link ResultType }{@code >}}
      * 
      */
+    public javax.xml.bind.JAXBElement<ResultType> createTestResults(ResultType value) {
+        return new javax.xml.bind.JAXBElement<ResultType>(_TestResults_QNAME, ResultType.class, null, value);
+    }
+
+    /**
+     * Create a Jakarta JAXB element for test-results.
+     */
     @XmlElementDecl(namespace = "", name = "test-results")
-    public JAXBElement<ResultType> createTestResults(ResultType value) {
+    public JAXBElement<ResultType> createJakartaTestResults(ResultType value) {
         return new JAXBElement<ResultType>(_TestResults_QNAME, ResultType.class, null, value);
     }
 
     /**
-     * Create an instance of {@link JAXBElement }{@code <}{@link String }{@code >}}
+     * Create an instance of {@link javax.xml.bind.JAXBElement }{@code <}{@link String }{@code >}}
      * 
      */
+    public javax.xml.bind.JAXBElement<String> createStackTrace(String value) {
+        return new javax.xml.bind.JAXBElement<String>(_StackTrace_QNAME, String.class, null, value);
+    }
+
+    /**
+     * Create a Jakarta JAXB element for stack-trace.
+     */
     @XmlElementDecl(namespace = "", name = "stack-trace")
-    public JAXBElement<String> createStackTrace(String value) {
+    public JAXBElement<String> createJakartaStackTrace(String value) {
         return new JAXBElement<String>(_StackTrace_QNAME, String.class, null, value);
     }
 
