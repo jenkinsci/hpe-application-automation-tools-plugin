@@ -50,8 +50,7 @@ using System.Security;
 using HpToolsLauncher.Utils.Alm;
 using HpToolsLauncher.Utils;
 using Microsoft.Win32;
-using System.Globalization;
-using System.Web.UI.WebControls.Expressions;
+using System.Xml;
 
 namespace HpToolsLauncher
 {
@@ -72,6 +71,8 @@ namespace HpToolsLauncher
         private const string ALM_CLIENT_PATH = "ALM_CLIENT_PATH";
         private const string API_TEST = "SERVICE-TEST";
         private const string GUI_TEST = "QUICKTEST_TEST";
+        private const string BUSINESS_PROCESS = "BUSINESS-PROCESS";
+        private const string FLOW = "FLOW";
         private List<TestParameter> _params;
         private const string PASSWORD = "password";
         private const string REGSVR32_EXE = "regsvr32.exe";
@@ -86,6 +87,8 @@ namespace HpToolsLauncher
         private const string ORDERBY_MESSAGE = "Test sets will be executed in ascending order by {0}.";
         private const string EXECUTION_EVENT_NOTIFICATION = "Execution Event Notification";
         private readonly string _emailSummaryReceivers;
+        private const string TC_DATA_OBJ = "TC_DATA_OBJ";
+        private readonly Dictionary<ITSTest3, string> _bptOriginalDataObjs = new Dictionary<ITSTest3, string>();
 
         public ITDConnection13 TdConnection
         {
@@ -166,7 +169,6 @@ namespace HpToolsLauncher
             string almTestSetsRunOrderByCriteria,
             string almEmailSummaryReceivers)
         {
-
             Timeout = intQcTimeout;
             RunMode = enmQcRunMode;
             RunHost = runHost;
@@ -217,7 +219,7 @@ namespace HpToolsLauncher
                 }
                 catch (Exception ex)
                 {
-                    ConsoleWriter.WriteErrLine("Failed to register ALM client components: " + ex.Message);
+                    ConsoleWriter.WriteErrLine(string.Format("Failed to register ALM client components: {0}", ex.Message));
                 }
 
                 Console.WriteLine("Checking ALM client components...");
@@ -253,7 +255,7 @@ namespace HpToolsLauncher
                 }
                 else
                 {
-                    ConsoleWriter.WriteErrLine("Unsupported file type: " + fileName);
+                    ConsoleWriter.WriteErrLine(string.Format("Unsupported file type: {0}", fileName));
                     return false;
                 }
 
@@ -285,7 +287,7 @@ namespace HpToolsLauncher
             try
             {
                 val = Environment.GetEnvironmentVariable(ALM_CLIENT_PATH, EnvironmentVariableTarget.User);
-                if (string.IsNullOrEmpty(val))
+                if (val.IsNullOrEmpty())
                 {
                     val = Environment.GetEnvironmentVariable(ALM_CLIENT_PATH, EnvironmentVariableTarget.Machine);
                 }
@@ -313,19 +315,19 @@ namespace HpToolsLauncher
             }
             catch (UnauthorizedAccessException ex)
             {
-                Console.WriteLine("Access denied to registry: " + ex.Message);
+                Console.WriteLine(string.Format("Access denied to registry: {0}", ex.Message));
             }
             catch (SecurityException ex)
             {
-                Console.WriteLine("Security exception: " + ex.Message);
+                Console.WriteLine(string.Format("Security exception: {0}", ex.Message));
             }
             catch (IOException ex)
             {
-                Console.WriteLine("IO exception occurred: " + ex.Message);
+                Console.WriteLine(string.Format("IO exception occurred: {0}", ex.Message));
             }
             catch (Exception ex)
             {
-                Console.WriteLine("An unexpected error occurred: " + ex.Message);
+                Console.WriteLine(string.Format("An unexpected error occurred: {0}", ex.Message));
             }
         }
 
@@ -388,7 +390,7 @@ namespace HpToolsLauncher
                     // 1) Sort subfolders by folder name
                     foreach (var child in _children.Values.OrderBy(n => n.Name))
                     {
-                        string childPath = string.IsNullOrEmpty(currentPath) ? child.Name: currentPath + BackSlash_ + child.Name;
+                        string childPath = currentPath.IsNullOrEmpty() ? child.Name: currentPath + BackSlash_ + child.Name;
                         child.SortAndFlatten(result, childPath, almTestSetsRunOrderByCriteria);
                     }
 
@@ -399,7 +401,7 @@ namespace HpToolsLauncher
 
                     foreach (var leaf in sortedLeaves)
                     {
-                        result.Add(string.IsNullOrEmpty(currentPath) ? leaf.Name : currentPath + BackSlash_ + leaf.Name);
+                        result.Add(currentPath.IsNullOrEmpty() ? leaf.Name : currentPath + BackSlash_ + leaf.Name);
                     }
                 }
             }
@@ -508,16 +510,16 @@ namespace HpToolsLauncher
         /// <param name="qcPass"></param>
         /// <param name="qcDomain"></param>
         /// <param name="qcProject"></param>
-        /// <param name="SSOEnabled"></param>
+        /// <param name="ssoEnabled"></param>
         /// <returns></returns>
-        public bool ConnectToProject(string qcServerUrl, string qcLogin, string qcPass, string qcDomain, string qcProject, bool SSOEnabled, string qcClientID, string qcApiKey)
+        private bool ConnectToProject(string qcServerUrl, string qcLogin, string qcPass, string qcDomain, string qcProject, bool ssoEnabled, string qcClientID, string qcApiKey)
         {
-            if (string.IsNullOrWhiteSpace(qcServerUrl)
-                || (string.IsNullOrWhiteSpace(qcLogin) && !SSOEnabled)
-                || string.IsNullOrWhiteSpace(qcDomain)
-                || string.IsNullOrWhiteSpace(qcProject)
-                || (SSOEnabled && (string.IsNullOrWhiteSpace(qcClientID)
-                || string.IsNullOrWhiteSpace(qcApiKey))))
+            if (qcServerUrl.IsNullOrWhiteSpace()
+                || (qcLogin.IsNullOrWhiteSpace() && !ssoEnabled)
+                || qcDomain.IsNullOrWhiteSpace()
+                || qcProject.IsNullOrWhiteSpace()
+                || (ssoEnabled && (qcClientID.IsNullOrWhiteSpace()
+                || qcApiKey.IsNullOrWhiteSpace())))
             {
                 ConsoleWriter.WriteLine(Resources.AlmRunnerConnParamEmpty);
                 return false;
@@ -528,28 +530,28 @@ namespace HpToolsLauncher
             {
                 try
                 {
-                    if (!SSOEnabled)
+                    if (!ssoEnabled)
                     {
                         Console.WriteLine("TdConnection.InitConnectionEx ...");
-                        TdConnection.InitConnectionEx(qcServerUrl);
+                        _tdConnection.InitConnectionEx(qcServerUrl);
                     }
                     else
                     {
                         Console.WriteLine("TdConnection.InitConnectionWithApiKey ...");
-                        TdConnection.InitConnectionWithApiKey(qcServerUrl, qcClientID, qcApiKey);
+                        _tdConnection.InitConnectionWithApiKey(qcServerUrl, qcClientID, qcApiKey);
                     }
                 }
                 catch (Exception ex)
                 {
                     ConsoleWriter.WriteLine(ex.Message);
                 }
-                if (TdConnection.Connected)
+                if (_tdConnection.Connected)
                 {
                     try
                     {
-                        if (!SSOEnabled)
+                        if (!ssoEnabled)
                         {
-                            TdConnection.Login(qcLogin, qcPass);
+                            _tdConnection.Login(qcLogin, qcPass);
                         }
                     }
                     catch (Exception ex)
@@ -557,18 +559,18 @@ namespace HpToolsLauncher
                         ConsoleWriter.WriteLine(ex.Message);
                     }
 
-                    if (TdConnection.LoggedIn)
+                    if (_tdConnection.LoggedIn)
                     {
                         try
                         {
-                            TdConnection.Connect(qcDomain, qcProject);
+                            _tdConnection.Connect(qcDomain, qcProject);
                         }
                         catch (Exception ex)
                         {
                             Console.WriteLine(ex.Message);
                         }
 
-                        if (TdConnection.ProjectConnected)
+                        if (_tdConnection.ProjectConnected)
                         {
                             return true;
                         }
@@ -579,7 +581,6 @@ namespace HpToolsLauncher
                     {
                         ConsoleWriter.WriteErrLine(Resources.AlmRunnerErrorAuthorization);
                     }
-
                 }
                 else
                 {
@@ -599,29 +600,29 @@ namespace HpToolsLauncher
                     ConsoleWriter.WriteLine(ex.Message);
                 }
 
-                if (TdConnectionOld.Connected)
+                if (_tdConnectionOld.Connected)
                 {
                     try
                     {
-                        TdConnectionOld.Login(qcLogin, qcPass);
+                        _tdConnectionOld.Login(qcLogin, qcPass);
                     }
                     catch (Exception ex)
                     {
                         ConsoleWriter.WriteLine(ex.Message);
                     }
 
-                    if (TdConnectionOld.LoggedIn)
+                    if (_tdConnectionOld.LoggedIn)
                     {
                         try
                         {
-                            TdConnectionOld.Connect(qcDomain, qcProject);
+                            _tdConnectionOld.Connect(qcDomain, qcProject);
                         }
                         catch (Exception ex)
                         {
                             Console.WriteLine(ex.Message);
                         }
 
-                        if (TdConnectionOld.ProjectConnected)
+                        if (_tdConnectionOld.ProjectConnected)
                         {
                             return true;
                         }
@@ -679,15 +680,15 @@ namespace HpToolsLauncher
                 {
                     sb.Append("Step: " + step.Name);
 
-                    if (!string.IsNullOrWhiteSpace(step.Status))
+                    if (!step.Status.IsNullOrWhiteSpace())
                         sb.Append(", Status: " + step.Status);
 
                     string desc = step["ST_DESCRIPTION"] as string;
 
-                    if (string.IsNullOrEmpty(desc)) continue;
+                    if (desc.IsNullOrEmpty()) continue;
 
                     desc = "\n\t" + desc.Trim().Replace("\n", "\t").Replace("\r", string.Empty);
-                    if (!string.IsNullOrWhiteSpace(desc))
+                    if (!desc.IsNullOrWhiteSpace())
                         sb.AppendLine(desc);
                 }
             }
@@ -972,7 +973,7 @@ namespace HpToolsLauncher
 
             List<ITSTest> testsFilteredByStatus = new List<ITSTest>();
 
-            if (isFilterSelected.Equals(true) && (!string.IsNullOrEmpty(filterByName) || filterByStatuses.Count > 0))
+            if (isFilterSelected.Equals(true) && (!filterByName.IsNullOrEmpty() || filterByStatuses.Count > 0))
             {
                 //filter by status
                 foreach (string status in filterByStatuses)
@@ -991,7 +992,7 @@ namespace HpToolsLauncher
                     string tListIndexName = testList[index].Name;
                     string tListIndexTestName = testList[index].TestName;
 
-                    if (!string.IsNullOrEmpty(filterByName))
+                    if (!filterByName.IsNullOrEmpty())
                     {
                         if (filterByStatuses.Count == 0)
                         {
@@ -1049,7 +1050,7 @@ namespace HpToolsLauncher
                     string tListIndexName = testList[index].Name;
                     string tListIndexTestName = testList[index].TestName;
 
-                    if (!string.IsNullOrEmpty(tListIndexName) && !string.IsNullOrEmpty(testName) && !testName.Equals(tListIndexTestName))
+                    if (!tListIndexName.IsNullOrEmpty() && !testName.IsNullOrEmpty() && !testName.Equals(tListIndexTestName))
                     {
                         testList.Remove(index);
                     }
@@ -1083,21 +1084,19 @@ namespace HpToolsLauncher
         /// <param name="runDesc"></param>
         /// <param name="initialFullTsPath"></param>
         /// <param name="params"></param>
-        public void CollectInlineTestParams(IList tList, string strParams, string initialFullTsPath, List<TestParameter> @params)
+        private void CollectInlineTestParams(IList tList, string strParams, string initialFullTsPath, List<TestParameter> @params)
         {
+            if (strParams.IsNullOrEmpty()) { return; }
+
             int idx = 1;
 
             foreach (ITSTest3 test in tList)
             {
                 try
                 {
-                    if (test.Type.Equals(API_TEST) && !string.IsNullOrEmpty(strParams)) //API test
+                    if (test.Type.In(API_TEST, GUI_TEST, BUSINESS_PROCESS, FLOW))
                     {
-                        CollectInlineApiTestParams(test, strParams, @params, idx);
-                    }
-                    else if (test.Type.Equals(GUI_TEST) && !string.IsNullOrEmpty(strParams)) //GUI test
-                    {
-                        CollectInlineGuiTestParams(test, strParams, @params, idx);
+                        CollectInlineParams(strParams, @params, idx);
                     }
                 }
                 catch (ArgumentException)
@@ -1152,56 +1151,29 @@ namespace HpToolsLauncher
         }
 
         /// <summary>
-        /// Set test parameters for an API test
+        /// Collects inline parameter values for an ALM test.
         /// </summary>
-        /// <param name="test"></param>
-        /// <param name="strParams"></param>
-        /// <param name="testParams"></param>
-        /// <param name="idx"></param>
-        private void CollectInlineApiTestParams(ITSTest3 test, string strParams, IList<TestParameter> testParams, int idx)
+        /// <param name="strParams">The inline parameter specification.</param>
+        /// <param name="testParams">The collection to populate.</param>
+        /// <param name="idx">The test index.</param>
+        private void CollectInlineParams(string strParams, IList<TestParameter> testParams, int idx)
         {
-            if (!string.IsNullOrEmpty(strParams))
+            if (strParams.IsNullOrWhiteSpace())
             {
-                string[] @params = strParams.Split(COMMA, StringSplitOptions.RemoveEmptyEntries);
-                IList<string> paramNames, paramValues;
-
-                if (!Helper.ValidateInlineParams(@params, out paramNames, out paramValues))
-                {
-                    throw new ArgumentException();
-                }
-
-                for (int i = 0; i < @params.Length; ++i)
-                {
-                    testParams.Add(new TestParameter(idx, paramNames[i], paramValues[i], null));
-                }
+                return;
             }
-        }
 
-        /// <summary>
-        /// Set test parameters for a GUI test
-        /// </summary>
-        /// <param name="test"></param>
-        /// <param name="strParams"></param>
-        /// <param name="testParams"></param>
-        /// <param name="idx"></param>
-        private void CollectInlineGuiTestParams(ITSTest3 test, string strParams, IList<TestParameter> testParams, int idx)
-        {
-            var xmlParams = new StringBuilder();
+            string[] @params = strParams.Split(COMMA, StringSplitOptions.RemoveEmptyEntries);
+            IList<string> paramNames, paramValues;
 
-            if (!string.IsNullOrWhiteSpace(strParams))
+            if (!Helper.ValidateInlineParams(@params, out paramNames, out paramValues))
             {
-                string[] @params = strParams.Split(COMMA, StringSplitOptions.RemoveEmptyEntries);
-                IList<string> paramNames, paramValues;
+                throw new ArgumentException();
+            }
 
-                if (!Helper.ValidateInlineParams(@params, out paramNames, out paramValues))
-                {
-                    throw new ArgumentException();
-                }
-
-                for (int i = 0; i < @params.Length; ++i)
-                {
-                    testParams.Add(new TestParameter(idx, paramNames[i], paramValues[i], null));
-                }
+            for (int i = 0; i < @params.Length; ++i)
+            {
+                testParams.Add(new TestParameter(idx, paramNames[i], paramValues[i], null));
             }
         }
 
@@ -1250,31 +1222,27 @@ namespace HpToolsLauncher
             {
                 string testSet = testSetItem.TrimEnd(BACK_SLASH);
                 string tsName = testSet;
-                int pos = testSetItem.LastIndexOf('\\');
                 string testSetDir = string.Empty;
                 string inlineTestParams = string.Empty;
 
+                int paramStart = testSet.IndexOf(" \"", StringComparison.Ordinal);
+                if (paramStart != -1)
+                {
+                    // Inline parameters start with a quoted name. This also supports
+                    // the optional quotes around the complete test-set path.
+                    inlineTestParams = testSet.Substring(paramStart + 1).Trim(BACK_SLASH);
+                    testSet = testSet.Substring(0, paramStart).Trim(BACK_SLASH).Trim('"');
+                }
+
+                int pos = testSet.LastIndexOf('\\');
                 if (pos != -1)
                 {
-                    // check for inline params
-                    testSetDir = testSet.Substring(0, pos).Trim(BACK_SLASH);
-                    if (testSetItem.IndexOf(" ", StringComparison.Ordinal) != -1 && testSet.Count(x => x == ' ') >= 1)
-                    {
-                        if (!testSet.Contains(':'))//test has no parameters attached
-                            tsName = testSet.Substring(pos, testSet.Length - pos).Trim(BACK_SLASH);
-                        else
-                        {
-                            int quotationMarkIndex = testSet.IndexOf("\"", StringComparison.Ordinal);
-
-                            if (quotationMarkIndex > pos)
-                            {
-                                tsName = testSet.Substring(pos, quotationMarkIndex - pos).Trim(BACK_SLASH).TrimEnd(' ');
-                                inlineTestParams = testSet.Substring(quotationMarkIndex, testSet.Length - quotationMarkIndex).Trim(BACK_SLASH);
-                            }
-                        }
-                    }
-                    else
-                        tsName = testSet.Substring(pos, testSet.Length - pos).Trim(BACK_SLASH);
+                    testSetDir = testSet.Substring(0, pos).Trim(BACK_SLASH).Trim('"');
+                    tsName = testSet.Substring(pos + 1).Trim(BACK_SLASH).Trim('"');
+                }
+                else
+                {
+                    tsName = testSet.Trim('"');
                 }
 
                 TestSuiteRunResults runResults = RunTestSet(testSetDir, tsName, inlineTestParams, swForTimeout, idx, testSetItem);
@@ -1285,14 +1253,14 @@ namespace HpToolsLauncher
                     {
                         TestSetResult testSetRes = new TestSetResult
                         {
-                            TestSetName = Path.GetFileName(testSetItem),
+                            TestSetName = tsName,
                             TestSetPath = testSetItem,
                             FinishedAt = DateTime.Now,
                             Tests = runResults.TestRuns.Select(test => new TestRunResult
                             {
                                 TestName = test.TestName,
                                 Status = test.TestState.ToString(),
-                                Message = !string.IsNullOrWhiteSpace(test.ErrorDesc) ? test.ErrorDesc : test.FailureDesc,
+                                Message = !test.ErrorDesc.IsNullOrWhiteSpace() ? test.ErrorDesc : test.FailureDesc,
                                 AlmLink = GetTestRunLink(test.PrevRunId)
                             }).ToList(),
                             CumulativeSummary = string.Format(
@@ -1394,7 +1362,7 @@ namespace HpToolsLauncher
                 return runDesc;
             }
 
-            ConsoleWriter.WriteLine(string.Format("TestSet {0}: ID = {1}, Name = {2}, Path = \"{3}\"", testIdx, targetTestSet.ID, targetTestSet.Name, Path.GetDirectoryName(testSetItem)));
+            ConsoleWriter.WriteLine(string.Format("TestSet {0}: ID = {1}, Name = {2}, Path = \"{3}\"", testIdx, targetTestSet.ID, targetTestSet.Name, tsFolderName));
             ConsoleWriter.WriteLine(Resources.SingleSeperator);
 
             //start execution
@@ -1475,7 +1443,14 @@ namespace HpToolsLauncher
                 int index = 1;
                 foreach (ITSTest3 test in filteredTestList)
                 {
-                    SetParams(test, @params);
+                    string paramErr = SetParams(test, @params);
+                    if (paramErr != null)
+                    {
+                        ConsoleWriter.WriteErrLine(paramErr);
+                        RestoreBPTTestParams();
+                        UpdateTestResultsIfTestErrorAppearedBeforeRun(ref runDesc, ref activeTestDesc, initialFullTsPath, paramErr);
+                        return runDesc;
+                    }
 
                     ScheduleTest(runDesc, scheduler, test, index);
                     ++index;
@@ -1484,7 +1459,7 @@ namespace HpToolsLauncher
 
             // isTestPath is only true, if a specific test was given by the user
             // if, the filteredTestList is empty, because of the filtering, we should not set the job status to failed
-            // only if, the specific given test was not found
+            // only if the specific given test was not found
             if (filteredTestList.Count == 0 && isTestPath && !testExisted)
             {
                 //this will make sure run will fail at the end. (since there was an error)
@@ -1510,6 +1485,7 @@ namespace HpToolsLauncher
             catch (Exception ex)
             {
                 ConsoleWriter.WriteErrLine(Resources.AlmRunnerRunError + ex.Message);
+                RestoreBPTTestParams();
                 return null;
             }
 
@@ -1527,6 +1503,9 @@ namespace HpToolsLauncher
 
             //done with all tests, stop collecting output in the testRun object.
             ConsoleWriter.ActiveTestRun = null;
+
+            // the run is finished, keep the applied values on the instances so they match the latest run report
+            _bptOriginalDataObjs.Clear();
 
             string testPath;
             if (isTestPath)
@@ -1583,8 +1562,9 @@ namespace HpToolsLauncher
         /// </summary>
         /// <param name="test"></param>
         /// <param name="params"></param>
-        private static void SetParams(ITSTest3 test, List<TestParameter> @params)
+        private string SetParams(ITSTest3 test, List<TestParameter> @params)
         {
+            ConsoleWriter.WriteLine("SetParams: test.Type = " + test.Type);
             switch (test.Type)
             {
                 case API_TEST:
@@ -1593,7 +1573,163 @@ namespace HpToolsLauncher
                 case GUI_TEST:
                     SetGUITestParams(test, @params);
                     break;
+                case BUSINESS_PROCESS:
+                case FLOW:
+                    return SetBPTTestParams(test, @params);
             }
+            return null;
+        }
+
+        /// <summary>
+        /// Applies the parameters to the Test Iterations (TC_DATA_OBJ) of a Business Process test instance, for the current run only.
+        /// The values are kept after the run; the original Test Iterations are restored by RestoreBPTTestParams only if the run does not start.
+        /// </summary>
+        /// <param name="test">The Business Process test instance.</param>
+        /// <param name="params">The parameter values to apply.</param>
+        /// <returns>null on success, otherwise the error message.</returns>
+        private string SetBPTTestParams(ITSTest3 test, List<TestParameter> @params)
+        {
+            if (@params.Count == 0) return null;
+
+            try
+            {
+                test.Refresh();
+                string originalDataObj = Convert.ToString(test[TC_DATA_OBJ]);
+                if (originalDataObj.IsNullOrWhiteSpace())
+                    return string.Format("Test instance '{0}' has no Test Iterations. Test set not started.", test.TestName);
+
+                XmlDocument doc = new XmlDocument();
+                doc.LoadXml(originalDataObj);
+
+                // column i is stored as attribute "col{i+1}" on each ROW; column_name is the BPT test parameter name
+                // (it may be stale if the parameter was renamed in Test Plan after the test was added to the test set)
+                XmlNodeList columns = doc.SelectNodes("//COLUMNS/COLUMN");
+                XmlNodeList rows = doc.SelectNodes("//ROWADATA/ROW");
+                List<BPTInputLink> links = null;
+                bool applied = false;
+                for (int i = 0; i < columns.Count; i++)
+                {
+                    string colName = ((XmlElement)columns[i]).GetAttribute("column_name");
+                    TestParameter testParam = @params.LastOrDefault(p => colName.EqualsIgnoreCase(p.ParamName));
+                    if (testParam == null)
+                    {
+                        if (links == null)
+                            links = GetBPTParamLinks(test);
+                        BPTInputLink link = links.FirstOrDefault(l => colName == l.TestParamName)
+                                         ?? links.FirstOrDefault(l => colName == l.DefaultName)
+                                         ?? (links.Count == columns.Count ? links[i] : null);
+                        if (link != null)
+                        {
+                            testParam = @params.LastOrDefault(p => p.ParamName.EqualsIgnoreCase(link.TestParamName) || p.ParamName.EqualsIgnoreCase(link.ComponentParamName));
+                            // a stale column name is ignored at runtime (defaults are used), so use the current Test Plan name for this run
+                            if (testParam != null && colName != link.TestParamName)
+                                ((XmlElement)columns[i]).SetAttribute("column_name", link.TestParamName);
+                        }
+                    }
+                    if (testParam == null) continue;
+
+                    foreach (XmlElement row in rows)
+                        row.SetAttribute("col" + (i + 1), testParam.ParamVal);
+                    applied = true;
+
+                    if (testParam.ParamType == PASSWORD)
+                        ConsoleWriter.WriteLine(string.Format(Resources.GeneralParameterUsageMask, testParam.ParamName));
+                    else
+                        ConsoleWriter.WriteLine(string.Format(Resources.GeneralParameterUsage, testParam.ParamName, testParam.ParamVal));
+                }
+
+                if (!applied || rows.Count == 0)
+                    return string.Format("No supplied parameter matched a Test Iterations column of '{0}'. Test set not started.", test.TestName);
+
+                if (!_bptOriginalDataObjs.ContainsKey(test))
+                    _bptOriginalDataObjs[test] = originalDataObj;
+
+                test[TC_DATA_OBJ] = doc.OuterXml;
+                test.Post();
+                return null;
+            }
+            catch (Exception ex)
+            {
+                if (ex is XmlException || ex is COMException)
+                    return string.Format("Failed to apply the parameters to the Test Iterations of '{0}': {1}. Test set not started.", test.TestName, ex.Message);
+                throw;
+            }
+        }
+
+        private class BPTInputLink
+        {
+            private readonly string _componentParamName;
+            private readonly string _testParamName;
+            private readonly string _defaultName;
+
+            public BPTInputLink(string componentParamName, string componentName, string testParamName)
+            {
+                _componentParamName = componentParamName;
+                _testParamName = testParamName;
+                _defaultName = string.Format("{0}_{1}", componentParamName, componentName);
+            }
+
+            public string ComponentParamName { get { return _componentParamName; } }
+            public string TestParamName { get { return _testParamName; } }
+            public string DefaultName { get { return _defaultName; } }
+        }
+
+        /// <summary>
+        /// Read-only: returns the component inputs linked to BPT test parameters (first iteration, in order).
+        /// A linked input holds the test parameter reference as its value, e.g. "{FName-TwoParams}".
+        /// </summary>
+        private static List<BPTInputLink> GetBPTParamLinks(ITSTest3 test)
+        {
+            List<BPTInputLink> links = new List<BPTInputLink>();
+            try
+            {
+                IBusinessProcess bp = test.Test as IBusinessProcess;
+                if (bp == null) return links;
+                bp.Load();
+                foreach (IBPComponent2 component in bp.BPComponents)
+                {
+                    foreach (IBPIteration2 iteration in component.Iterations)
+                    {
+                        foreach (IBPIterationParam iterationParam in iteration.IterationParams)
+                        {
+                            IBPParam bpParam = iterationParam.BPParameter as IBPParam;
+                            string value = iterationParam.Value;
+                            if (bpParam == null || bpParam.ComponentParamIsOut != 0 || value == null) continue;
+                            value = value.Trim();
+                            if (value.Length <= 2 || value[0] != '{' || value[value.Length - 1] != '}') continue;
+                            string testParamName = value.Substring(1, value.Length - 2);
+                            if (links.Any(l => l.TestParamName == testParamName)) continue;
+                            links.Add(new BPTInputLink(bpParam.ComponentParamName, component.Name, testParamName));
+                        }
+                    }
+                }
+            }
+            catch (COMException ex)
+            {
+                ConsoleWriter.WriteLine(string.Format("Warning: Could not read the parameter links of '{0}': {1}", test.TestName, ex.Message));
+            }
+            return links;
+        }
+
+        /// <summary>
+        /// Restores the original Test Iterations of the BPT instances when the run could not be started.
+        /// </summary>
+        private void RestoreBPTTestParams()
+        {
+            foreach (KeyValuePair<ITSTest3, string> pair in _bptOriginalDataObjs)
+            {
+                try
+                {
+                    pair.Key.Refresh();
+                    pair.Key[TC_DATA_OBJ] = pair.Value;
+                    pair.Key.Post();
+                }
+                catch (COMException ex)
+                {
+                    ConsoleWriter.WriteErrLine(string.Format("Failed to restore the Test Iterations of '{0}' (HRESULT 0x{1:X8}): {2}. Original value: {3}", pair.Key.TestName, ex.ErrorCode, ex.Message, pair.Value));
+                }
+            }
+            _bptOriginalDataObjs.Clear();
         }
 
         /// <summary>
@@ -1603,6 +1739,7 @@ namespace HpToolsLauncher
         /// <param name="params"></param>
         private static void SetGUITestParams(ITSTest3 test, List<TestParameter> @params)
         {
+            Console.WriteLine("SetGUITestParams ...");
             var xmlParams = new StringBuilder();
 
             if (@params.Count > 0)
@@ -1637,6 +1774,7 @@ namespace HpToolsLauncher
         /// <param name="params"></param>
         private static void SetAPITestParams(ITSTest3 test, List<TestParameter> @params)
         {
+            Console.WriteLine("SetAPITestParams ...");
             ISupportParameterValues paramTestValues = (ISupportParameterValues)test;
             ParameterValueFactory paramValFactory = paramTestValues.ParameterValueFactory;
             List listOfParams = paramValFactory.NewList(string.Empty);
@@ -1719,7 +1857,7 @@ namespace HpToolsLauncher
                 if (testDesc.TestGroup == null)
                 {
                     var currentFolder = targetTestSet.TestSetFolder as ITestSetFolder;
-                    string folderName = "";
+                    string folderName = string.Empty;
 
                     if (currentFolder != null)
                     {
@@ -1747,7 +1885,7 @@ namespace HpToolsLauncher
 		private void UpdateTestResultsIfTestErrorAppearedBeforeRun(ref TestSuiteRunResults runDesc, ref TestRunResults activeTestDesc, string tsPath, string errMessage)
         {
             runDesc.NumTests++;
-            runDesc.TotalRunTime = System.TimeSpan.Zero;
+            runDesc.TotalRunTime = TimeSpan.Zero;
             runDesc.NumErrors++;
 
             activeTestDesc.TestState = TestState.Error;
@@ -1756,7 +1894,7 @@ namespace HpToolsLauncher
             activeTestDesc.TestName = tsPath.Substring(pos);
             activeTestDesc.ErrorDesc = errMessage;
             activeTestDesc.FatalErrors = 1;
-            activeTestDesc.Runtime = System.TimeSpan.Zero;
+            activeTestDesc.Runtime = TimeSpan.Zero;
 
             if (activeTestDesc.TestGroup == null)
             {
@@ -1851,7 +1989,7 @@ namespace HpToolsLauncher
                         case TestState.Failed:
                             qTest.FailureDesc = GenerateFailedLog(currentTest.LastRun);
 
-                            if (string.IsNullOrWhiteSpace(qTest.FailureDesc))
+                            if (qTest.FailureDesc.IsNullOrWhiteSpace())
                                 qTest.FailureDesc = string.Format("{0} : {1}", testExecStatusObj.Status, testExecStatusObj.Message);
                             break;
                         case TestState.Error:
@@ -2115,10 +2253,10 @@ namespace HpToolsLauncher
 
                 string stepsString = GetTestStepsDescFromQc(prevTest);
 
-                if (string.IsNullOrWhiteSpace(stepsString) && ConsoleWriter.ActiveTestRun.TestState != TestState.Error)
+                if (stepsString.IsNullOrWhiteSpace() && ConsoleWriter.ActiveTestRun.TestState != TestState.Error)
                     stepsString = GetTestRunLog(prevTest);
 
-                if (!string.IsNullOrWhiteSpace(stepsString))
+                if (!stepsString.IsNullOrWhiteSpace())
                     ConsoleWriter.WriteLine(stepsString);
 
                 string linkStr = GetTestRunLink(runId);
