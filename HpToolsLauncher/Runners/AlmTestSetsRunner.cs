@@ -50,7 +50,7 @@ using System.Security;
 using HpToolsLauncher.Utils.Alm;
 using HpToolsLauncher.Utils;
 using Microsoft.Win32;
-using System.Web.UI.WebControls.Expressions;
+using System.Xml;
 
 namespace HpToolsLauncher
 {
@@ -87,6 +87,8 @@ namespace HpToolsLauncher
         private const string ORDERBY_MESSAGE = "Test sets will be executed in ascending order by {0}.";
         private const string EXECUTION_EVENT_NOTIFICATION = "Execution Event Notification";
         private readonly string _emailSummaryReceivers;
+        private const string TC_DATA_OBJ = "TC_DATA_OBJ";
+        private readonly Dictionary<ITSTest3, string> _bptOriginalDataObjs = new Dictionary<ITSTest3, string>();
 
         public ITDConnection13 TdConnection
         {
@@ -1441,7 +1443,14 @@ namespace HpToolsLauncher
                 int index = 1;
                 foreach (ITSTest3 test in filteredTestList)
                 {
-                    SetParams(test, @params);
+                    string paramErr = SetParams(test, @params);
+                    if (paramErr != null)
+                    {
+                        ConsoleWriter.WriteErrLine(paramErr);
+                        RestoreBPTTestParams();
+                        UpdateTestResultsIfTestErrorAppearedBeforeRun(ref runDesc, ref activeTestDesc, initialFullTsPath, paramErr);
+                        return runDesc;
+                    }
 
                     ScheduleTest(runDesc, scheduler, test, index);
                     ++index;
@@ -1476,6 +1485,7 @@ namespace HpToolsLauncher
             catch (Exception ex)
             {
                 ConsoleWriter.WriteErrLine(Resources.AlmRunnerRunError + ex.Message);
+                RestoreBPTTestParams();
                 return null;
             }
 
@@ -1493,6 +1503,9 @@ namespace HpToolsLauncher
 
             //done with all tests, stop collecting output in the testRun object.
             ConsoleWriter.ActiveTestRun = null;
+
+            // the run is finished, keep the applied values on the instances so they match the latest run report
+            _bptOriginalDataObjs.Clear();
 
             string testPath;
             if (isTestPath)
@@ -1549,7 +1562,7 @@ namespace HpToolsLauncher
         /// </summary>
         /// <param name="test"></param>
         /// <param name="params"></param>
-        private void SetParams(ITSTest3 test, List<TestParameter> @params)
+        private string SetParams(ITSTest3 test, List<TestParameter> @params)
         {
             ConsoleWriter.WriteLine("SetParams: test.Type = " + test.Type);
             switch (test.Type)
@@ -1562,70 +1575,163 @@ namespace HpToolsLauncher
                     break;
                 case BUSINESS_PROCESS:
                 case FLOW:
-                    SetBPTTestParams(test, @params);
-                    break;
+                    return SetBPTTestParams(test, @params);
             }
+            return null;
         }
 
         /// <summary>
-        /// Sets the parameters for all iterations of a Business Process test.
+        /// Applies the parameters to the Test Iterations (TC_DATA_OBJ) of a Business Process test instance, for the current run only.
+        /// The values are kept after the run; the original Test Iterations are restored by RestoreBPTTestParams only if the run does not start.
         /// </summary>
         /// <param name="test">The Business Process test instance.</param>
         /// <param name="params">The parameter values to apply.</param>
-        private void SetBPTTestParams(ITSTest3 test, List<TestParameter> @params)
+        /// <returns>null on success, otherwise the error message.</returns>
+        private string SetBPTTestParams(ITSTest3 test, List<TestParameter> @params)
         {
-            Console.WriteLine("SetBPTTestParams ...");
-            if (@params.Count == 0) return;
+            if (@params.Count == 0) return null;
 
-            Dictionary<string, TestParameter> paramsByName = new Dictionary<string, TestParameter>();
-            @params.ForEach(param => paramsByName[param.ParamName] = param);
-
-            uint currentTestId = Convert.ToUInt32(test.TestId);
-
-            IBPComponentFactory componentFactory = (IBPComponentFactory)_tdConnection.BPComponentFactory;
-            List components = componentFactory.NewList(string.Empty);
-
-            foreach (IBPComponent2 component in components)
+            try
             {
-                ITest3 componentTest = component.Test as ITest3;
-                if (componentTest == null)
+                test.Refresh();
+                string originalDataObj = Convert.ToString(test[TC_DATA_OBJ]);
+                if (originalDataObj.IsNullOrWhiteSpace())
+                    return string.Format("Test instance '{0}' has no Test Iterations. Test set not started.", test.TestName);
+
+                XmlDocument doc = new XmlDocument();
+                doc.LoadXml(originalDataObj);
+
+                // column i is stored as attribute "col{i+1}" on each ROW; column_name is the BPT test parameter name
+                // (it may be stale if the parameter was renamed in Test Plan after the test was added to the test set)
+                XmlNodeList columns = doc.SelectNodes("//COLUMNS/COLUMN");
+                XmlNodeList rows = doc.SelectNodes("//ROWADATA/ROW");
+                List<BPTInputLink> links = null;
+                bool applied = false;
+                for (int i = 0; i < columns.Count; i++)
                 {
-                    continue;
+                    string colName = ((XmlElement)columns[i]).GetAttribute("column_name");
+                    TestParameter testParam = @params.LastOrDefault(p => colName.EqualsIgnoreCase(p.ParamName));
+                    if (testParam == null)
+                    {
+                        if (links == null)
+                            links = GetBPTParamLinks(test);
+                        BPTInputLink link = links.FirstOrDefault(l => colName == l.TestParamName)
+                                         ?? links.FirstOrDefault(l => colName == l.DefaultName)
+                                         ?? (links.Count == columns.Count ? links[i] : null);
+                        if (link != null)
+                        {
+                            testParam = @params.LastOrDefault(p => p.ParamName.EqualsIgnoreCase(link.TestParamName) || p.ParamName.EqualsIgnoreCase(link.ComponentParamName));
+                            // a stale column name is ignored at runtime (defaults are used), so use the current Test Plan name for this run
+                            if (testParam != null && colName != link.TestParamName)
+                                ((XmlElement)columns[i]).SetAttribute("column_name", link.TestParamName);
+                        }
+                    }
+                    if (testParam == null) continue;
+
+                    foreach (XmlElement row in rows)
+                        row.SetAttribute("col" + (i + 1), testParam.ParamVal);
+                    applied = true;
+
+                    if (testParam.ParamType == PASSWORD)
+                        ConsoleWriter.WriteLine(string.Format(Resources.GeneralParameterUsageMask, testParam.ParamName));
+                    else
+                        ConsoleWriter.WriteLine(string.Format(Resources.GeneralParameterUsage, testParam.ParamName, testParam.ParamVal));
                 }
 
-                uint componentTestId = Convert.ToUInt32(componentTest.ID);
-                if (componentTestId != currentTestId)
-                    continue;
+                if (!applied || rows.Count == 0)
+                    return string.Format("No supplied parameter matched a Test Iterations column of '{0}'. Test set not started.", test.TestName);
 
-                foreach (IBPIteration2 iteration in component.Iterations)
+                if (!_bptOriginalDataObjs.ContainsKey(test))
+                    _bptOriginalDataObjs[test] = originalDataObj;
+
+                test[TC_DATA_OBJ] = doc.OuterXml;
+                test.Post();
+                return null;
+            }
+            catch (Exception ex)
+            {
+                if (ex is XmlException || ex is COMException)
+                    return string.Format("Failed to apply the parameters to the Test Iterations of '{0}': {1}. Test set not started.", test.TestName, ex.Message);
+                throw;
+            }
+        }
+
+        private class BPTInputLink
+        {
+            private readonly string _componentParamName;
+            private readonly string _testParamName;
+            private readonly string _defaultName;
+
+            public BPTInputLink(string componentParamName, string componentName, string testParamName)
+            {
+                _componentParamName = componentParamName;
+                _testParamName = testParamName;
+                _defaultName = string.Format("{0}_{1}", componentParamName, componentName);
+            }
+
+            public string ComponentParamName { get { return _componentParamName; } }
+            public string TestParamName { get { return _testParamName; } }
+            public string DefaultName { get { return _defaultName; } }
+        }
+
+        /// <summary>
+        /// Read-only: returns the component inputs linked to BPT test parameters (first iteration, in order).
+        /// A linked input holds the test parameter reference as its value, e.g. "{FName-TwoParams}".
+        /// </summary>
+        private static List<BPTInputLink> GetBPTParamLinks(ITSTest3 test)
+        {
+            List<BPTInputLink> links = new List<BPTInputLink>();
+            try
+            {
+                IBusinessProcess bp = test.Test as IBusinessProcess;
+                if (bp == null) return links;
+                bp.Load();
+                foreach (IBPComponent2 component in bp.BPComponents)
                 {
-                    IBPIterationParamFactory paramFactory = (IBPIterationParamFactory)iteration.BPIterationParamFactory;
-                    List iterationParams = paramFactory.NewList(string.Empty);
-
-                    foreach (IBPIterationParam iterationParam in iterationParams)
+                    foreach (IBPIteration2 iteration in component.Iterations)
                     {
-                        IBPParam param = iterationParam.BPParameter as IBPParam;
-                        if (param == null) continue;
-
-                        string name = param.ComponentParamName;
-                        TestParameter testParam;
-                        if (!paramsByName.TryGetValue(name, out testParam))
+                        foreach (IBPIterationParam iterationParam in iteration.IterationParams)
                         {
-                            ConsoleWriter.WriteLine(string.Format("Warning: No value provided for parameter '{0}' in iteration {1}. Skipping this parameter.", name, iteration.ID));
-                            continue;
+                            IBPParam bpParam = iterationParam.BPParameter as IBPParam;
+                            string value = iterationParam.Value;
+                            if (bpParam == null || bpParam.ComponentParamIsOut != 0 || value == null) continue;
+                            value = value.Trim();
+                            if (value.Length <= 2 || value[0] != '{' || value[value.Length - 1] != '}') continue;
+                            string testParamName = value.Substring(1, value.Length - 2);
+                            if (links.Any(l => l.TestParamName == testParamName)) continue;
+                            links.Add(new BPTInputLink(bpParam.ComponentParamName, component.Name, testParamName));
                         }
-
-                        iterationParam.Value = testParam.ParamVal;
-                        iterationParam.Post();
-
-                        if (testParam.ParamType == PASSWORD)
-                            ConsoleWriter.WriteLine(string.Format(Resources.GeneralParameterUsageMask, testParam.ParamName));
-                        else
-                            ConsoleWriter.WriteLine(string.Format(Resources.GeneralParameterUsage, testParam.ParamName, testParam.ParamVal));
                     }
                 }
             }
+            catch (COMException ex)
+            {
+                ConsoleWriter.WriteLine(string.Format("Warning: Could not read the parameter links of '{0}': {1}", test.TestName, ex.Message));
+            }
+            return links;
         }
+
+        /// <summary>
+        /// Restores the original Test Iterations of the BPT instances when the run could not be started.
+        /// </summary>
+        private void RestoreBPTTestParams()
+        {
+            foreach (KeyValuePair<ITSTest3, string> pair in _bptOriginalDataObjs)
+            {
+                try
+                {
+                    pair.Key.Refresh();
+                    pair.Key[TC_DATA_OBJ] = pair.Value;
+                    pair.Key.Post();
+                }
+                catch (COMException ex)
+                {
+                    ConsoleWriter.WriteErrLine(string.Format("Failed to restore the Test Iterations of '{0}' (HRESULT 0x{1:X8}): {2}. Original value: {3}", pair.Key.TestName, ex.ErrorCode, ex.Message, pair.Value));
+                }
+            }
+            _bptOriginalDataObjs.Clear();
+        }
+
         /// <summary>
         /// Sets the GUI Test's parameters.
         /// </summary>
@@ -1779,7 +1885,7 @@ namespace HpToolsLauncher
 		private void UpdateTestResultsIfTestErrorAppearedBeforeRun(ref TestSuiteRunResults runDesc, ref TestRunResults activeTestDesc, string tsPath, string errMessage)
         {
             runDesc.NumTests++;
-            runDesc.TotalRunTime = System.TimeSpan.Zero;
+            runDesc.TotalRunTime = TimeSpan.Zero;
             runDesc.NumErrors++;
 
             activeTestDesc.TestState = TestState.Error;
@@ -1788,7 +1894,7 @@ namespace HpToolsLauncher
             activeTestDesc.TestName = tsPath.Substring(pos);
             activeTestDesc.ErrorDesc = errMessage;
             activeTestDesc.FatalErrors = 1;
-            activeTestDesc.Runtime = System.TimeSpan.Zero;
+            activeTestDesc.Runtime = TimeSpan.Zero;
 
             if (activeTestDesc.TestGroup == null)
             {
