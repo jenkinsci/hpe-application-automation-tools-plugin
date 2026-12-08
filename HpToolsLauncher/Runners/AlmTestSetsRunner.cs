@@ -88,7 +88,38 @@ namespace HpToolsLauncher
         private const string EXECUTION_EVENT_NOTIFICATION = "Execution Event Notification";
         private readonly string _emailSummaryReceivers;
         private const string TC_DATA_OBJ = "TC_DATA_OBJ";
-        private readonly Dictionary<ITSTest3, string> _bptOriginalDataObjs = new Dictionary<ITSTest3, string>();
+        private const string TC_STATUS = "TC_STATUS";
+        private const string TC_EPARAMS = "TC_EPARAMS";
+        private const string ST_DESCRIPTION = "ST_DESCRIPTION";
+        private const string RN_DURATION = "RN_DURATION";
+        private const string WAITING = "Waiting";
+        private const string ERROR = "Error";
+        private const string NO_RUN = "No Run";
+        private const string RUNNING = "Running";
+        private const string CONNECTING = "Connecting";
+        private const string SUCCESS = "Success";
+        private const string FINISHED = "Finished";
+        private const string FINISHED_PASSED = "FinishedPassed";
+        private const string FINISHED_FAILED = "FinishedFailed";
+        private const string QC_WARNING_TEXT = "warning";
+        private const string COLUMN = "COLUMN";
+        private const string COLUMN_NAME = "column_name";
+        private const string COLUMN_VALUE_TYPE = "column_value_type";
+        private const string STRING = "String";
+        private const string COL_FORMAT = "col{0}";
+        private const string DEFAULT_COL_NAME_FORMAT = "{0}_{1}";
+        private const char OPEN_BRACE = '{';
+        private const char CLOSED_BRACE = '}';
+        private const string COLS_XPATH = "//COLUMNS/COLUMN";
+        private const string ROWS_XPATH = "//ROWADATA/ROW";
+        private const string DP_MD_COLS_XPATH = "/DATAPACKET/METADATA/COLUMNS";
+        private const string ITERATION_XML = "<DATAPACKET data_type=\"manual\"><CONFIGURATION><SELECTION first_sel_row=\"-1\" last_sel_row=\"-1\" /></CONFIGURATION><METADATA><COLUMNS /></METADATA><ROWADATA><ROW /></ROWADATA></DATAPACKET>";
+        private const string INSTANCE_PARAMS_LOG_FORMAT = "Instance {0} ('{1}'); Jenkins parameter names: {2}";
+        private const string LINK_READ_WARN_FORMAT = "Warning: Could not read the parameter links of '{0}': {1}";
+        private const string NO_LINKED_INPUT_ERR_FORMAT = "Test instance '{0}' has no saved Test Iterations and no linked input matched the supplied parameters. Verify the Test Plan input links or configure Test Iterations in Test Lab. Test set not started.";
+        private const string NO_MATCHING_COL_ERR_FORMAT = "No supplied parameter matched a Test Iterations column of '{0}'. Test set not started.";
+        private const string APPLY_ERR_FORMAT = "Failed to apply the parameters to the Test Iterations of '{0}': {1}. Test set not started.";
+        private readonly Dictionary<ITSTest3, object> _bptOriginalDataObjs = new Dictionary<ITSTest3, object>();
 
         public ITDConnection13 TdConnection
         {
@@ -302,7 +333,7 @@ namespace HpToolsLauncher
         private static void CheckIfClsidIsRegistered(string clsid, string filename)
         {
             try
-            { 
+            {
                 string registryPath = string.Format(SOFTWARE_WOW6432_CLASSES_CLSID_0, clsid);
                 using (RegistryKey key = Registry.LocalMachine.OpenSubKey(registryPath))
                 {
@@ -390,7 +421,7 @@ namespace HpToolsLauncher
                     // 1) Sort subfolders by folder name
                     foreach (var child in _children.Values.OrderBy(n => n.Name))
                     {
-                        string childPath = currentPath.IsNullOrEmpty() ? child.Name: currentPath + BackSlash_ + child.Name;
+                        string childPath = currentPath.IsNullOrEmpty() ? child.Name : currentPath + BackSlash_ + child.Name;
                         child.SortAndFlatten(result, childPath, almTestSetsRunOrderByCriteria);
                     }
 
@@ -683,7 +714,7 @@ namespace HpToolsLauncher
                     if (!step.Status.IsNullOrWhiteSpace())
                         sb.Append(", Status: " + step.Status);
 
-                    string desc = step["ST_DESCRIPTION"] as string;
+                    string desc = step[ST_DESCRIPTION] as string;
 
                     if (desc.IsNullOrEmpty()) continue;
 
@@ -978,7 +1009,7 @@ namespace HpToolsLauncher
                 //filter by status
                 foreach (string status in filterByStatuses)
                 {
-                    tdFilter["TC_STATUS"] = status;
+                    tdFilter[TC_STATUS] = status;
                     IList statusList1 = tsTestFactory.NewList(tdFilter.Text);
                     for (int index = statusList1.Count; index > 0; index--)
                     {
@@ -1209,7 +1240,7 @@ namespace HpToolsLauncher
                 ConsoleWriter.WriteErrLine(string.Format(Resources.AlmRunnerErrorBadQcInstallation, ex.Message, ex.StackTrace));
                 return null;
             }
-            
+
             ConsoleWriter.WriteLine(Resources.AlmRunnerStartingExecution);
             ConsoleWriter.WriteLine(string.Format(ORDERBY_MESSAGE, TestSetsRunOrderByCriteria == ID.ToLower() ? ID : NAME));
             // we start the timer, it is important for the timeout
@@ -1292,12 +1323,12 @@ namespace HpToolsLauncher
                     User = MQcUser,
                     TestSets = testSetResults
                 };
-                
+
                 AlmHtmlReportBuilder htmlBuilder = new AlmHtmlReportBuilder();
                 string htmlReportPage = htmlBuilder.BuildReport(reportContext);
                 _tdConnection.SendMail(SendTo: _emailSummaryReceivers, Subject: EXECUTION_EVENT_NOTIFICATION, Message: htmlReportPage);
             }
-            return activeRunDescription;    
+            return activeRunDescription;
         }
 
         /// <summary>
@@ -1594,52 +1625,16 @@ namespace HpToolsLauncher
             try
             {
                 test.Refresh();
-                string originalDataObj = Convert.ToString(test[TC_DATA_OBJ]);
-                if (originalDataObj.IsNullOrWhiteSpace())
-                    return string.Format("Test instance '{0}' has no Test Iterations. Test set not started.", test.TestName);
+                object originalDataObj = test[TC_DATA_OBJ];
+                string iterationsXml = Convert.ToString(originalDataObj);
+                ConsoleWriter.WriteLine(string.Format(INSTANCE_PARAMS_LOG_FORMAT, test.ID, test.TestName, string.Join(", ", @params.Select(p => p.ParamName))));
+                List<BPTInputLink> links;
+                string error;
+                XmlDocument doc = LoadBPTIterationDoc(test, @params, iterationsXml, out links, out error);
+                if (doc == null) return error;
 
-                XmlDocument doc = new XmlDocument();
-                doc.LoadXml(originalDataObj);
-
-                // column i is stored as attribute "col{i+1}" on each ROW; column_name is the BPT test parameter name
-                // (it may be stale if the parameter was renamed in Test Plan after the test was added to the test set)
-                XmlNodeList columns = doc.SelectNodes("//COLUMNS/COLUMN");
-                XmlNodeList rows = doc.SelectNodes("//ROWADATA/ROW");
-                List<BPTInputLink> links = null;
-                bool applied = false;
-                for (int i = 0; i < columns.Count; i++)
-                {
-                    string colName = ((XmlElement)columns[i]).GetAttribute("column_name");
-                    TestParameter testParam = @params.LastOrDefault(p => colName.EqualsIgnoreCase(p.ParamName));
-                    if (testParam == null)
-                    {
-                        if (links == null)
-                            links = GetBPTParamLinks(test);
-                        BPTInputLink link = links.FirstOrDefault(l => colName == l.TestParamName)
-                                         ?? links.FirstOrDefault(l => colName == l.DefaultName)
-                                         ?? (links.Count == columns.Count ? links[i] : null);
-                        if (link != null)
-                        {
-                            testParam = @params.LastOrDefault(p => p.ParamName.EqualsIgnoreCase(link.TestParamName) || p.ParamName.EqualsIgnoreCase(link.ComponentParamName));
-                            // a stale column name is ignored at runtime (defaults are used), so use the current Test Plan name for this run
-                            if (testParam != null && colName != link.TestParamName)
-                                ((XmlElement)columns[i]).SetAttribute("column_name", link.TestParamName);
-                        }
-                    }
-                    if (testParam == null) continue;
-
-                    foreach (XmlElement row in rows)
-                        row.SetAttribute("col" + (i + 1), testParam.ParamVal);
-                    applied = true;
-
-                    if (testParam.ParamType == PASSWORD)
-                        ConsoleWriter.WriteLine(string.Format(Resources.GeneralParameterUsageMask, testParam.ParamName));
-                    else
-                        ConsoleWriter.WriteLine(string.Format(Resources.GeneralParameterUsage, testParam.ParamName, testParam.ParamVal));
-                }
-
-                if (!applied || rows.Count == 0)
-                    return string.Format("No supplied parameter matched a Test Iterations column of '{0}'. Test set not started.", test.TestName);
+                if (!ApplyBPTParams(test, @params, doc, links))
+                    return string.Format(NO_MATCHING_COL_ERR_FORMAT, test.TestName);
 
                 if (!_bptOriginalDataObjs.ContainsKey(test))
                     _bptOriginalDataObjs[test] = originalDataObj;
@@ -1651,9 +1646,96 @@ namespace HpToolsLauncher
             catch (Exception ex)
             {
                 if (ex is XmlException || ex is COMException)
-                    return string.Format("Failed to apply the parameters to the Test Iterations of '{0}': {1}. Test set not started.", test.TestName, ex.Message);
+                    return string.Format(APPLY_ERR_FORMAT, test.TestName, ex.Message);
                 throw;
             }
+        }
+
+        private static XmlDocument LoadBPTIterationDoc(ITSTest3 test, List<TestParameter> @params, string iterationsXml, out List<BPTInputLink> links, out string error)
+        {
+            links = null;
+            error = null;
+            XmlDocument doc = new XmlDocument();
+            if (!iterationsXml.IsNullOrWhiteSpace())
+            {
+                doc.LoadXml(iterationsXml);
+                return doc;
+            }
+
+            ConsoleWriter.WriteLine("No saved packet returned; attempting to generate one manual iteration from Test Plan links.");
+            links = GetBPTParamLinks(test);
+            doc.LoadXml(ITERATION_XML);
+            if (!AddBPTIterationCols(doc, @params, links))
+                error = string.Format(NO_LINKED_INPUT_ERR_FORMAT, test.TestName);
+            return error == null ? doc : null;
+        }
+
+        private static bool AddBPTIterationCols(XmlDocument doc, List<TestParameter> @params, List<BPTInputLink> links)
+        {
+            XmlNode cols = doc.SelectSingleNode(DP_MD_COLS_XPATH);
+            foreach (BPTInputLink link in links)
+            {
+                if (!HasAnyBPTParam(@params, link.TestParamName, link.ComponentParamName)) continue;
+                XmlElement col = doc.CreateElement(COLUMN);
+                col.SetAttribute(COLUMN_NAME, link.TestParamName);
+                col.SetAttribute(COLUMN_VALUE_TYPE, STRING);
+                cols.AppendChild(col);
+            }
+            return cols.HasChildNodes;
+        }
+
+        private static bool ApplyBPTParams(ITSTest3 test, List<TestParameter> @params, XmlDocument doc, List<BPTInputLink> links)
+        {
+            XmlNodeList cols = doc.SelectNodes(COLS_XPATH);
+            XmlNodeList rows = doc.SelectNodes(ROWS_XPATH);
+            if (rows.Count == 0) return false;
+
+            bool applied = false;
+            for (int i = 0; i < cols.Count; i++)
+            {
+                TestParameter testParam = FindBPTParam(test, @params, (XmlElement)cols[i], i, cols.Count, ref links);
+                if (testParam == null) continue;
+
+                foreach (XmlElement row in rows)
+                    row.SetAttribute(string.Format(COL_FORMAT, i + 1), testParam.ParamVal);
+                applied = true;
+
+                if (testParam.ParamType == PASSWORD)
+                    ConsoleWriter.WriteLine(string.Format(Resources.GeneralParameterUsageMask, testParam.ParamName));
+                else
+                    ConsoleWriter.WriteLine(string.Format(Resources.GeneralParameterUsage, testParam.ParamName, testParam.ParamVal));
+            }
+            return applied;
+        }
+
+        private static TestParameter FindBPTParam(ITSTest3 test, List<TestParameter> @params, XmlElement column, int columnIndex, int columnCount, ref List<BPTInputLink> links)
+        {
+            string colName = column.GetAttribute(COLUMN_NAME);
+            TestParameter testParam = @params.LastOrDefault(p => colName.EqualsIgnoreCase(p.ParamName));
+            if (testParam != null) return testParam;
+
+            if (links == null)
+                links = GetBPTParamLinks(test);
+            BPTInputLink link = links.FirstOrDefault(l => colName == l.TestParamName)
+                             ?? links.FirstOrDefault(l => colName == l.DefaultName)
+                             ?? (links.Count == columnCount ? links[columnIndex] : null);
+            if (link == null) return null;
+
+            testParam = @params.LastOrDefault(p => p.ParamName.EqualsIgnoreCase(link.TestParamName) || p.ParamName.EqualsIgnoreCase(link.ComponentParamName));
+            // a stale column name is ignored at runtime (defaults are used), so use the current Test Plan name for this run
+            if (testParam != null && colName != link.TestParamName)
+                column.SetAttribute(COLUMN_NAME, link.TestParamName);
+            return testParam;
+        }
+
+        private static bool HasAnyBPTParam(List<TestParameter> @params, string firstName, string secondName)
+        {
+            foreach (TestParameter param in @params)
+            {
+                if (param.ParamName.EqualsIgnoreCase(firstName) || param.ParamName.EqualsIgnoreCase(secondName))
+                    return true;
+            }
+            return false;
         }
 
         private class BPTInputLink
@@ -1666,7 +1748,7 @@ namespace HpToolsLauncher
             {
                 _componentParamName = componentParamName;
                 _testParamName = testParamName;
-                _defaultName = string.Format("{0}_{1}", componentParamName, componentName);
+                _defaultName = string.Format(DEFAULT_COL_NAME_FORMAT, componentParamName, componentName);
             }
 
             public string ComponentParamName { get { return _componentParamName; } }
@@ -1696,7 +1778,7 @@ namespace HpToolsLauncher
                             string value = iterationParam.Value;
                             if (bpParam == null || bpParam.ComponentParamIsOut != 0 || value == null) continue;
                             value = value.Trim();
-                            if (value.Length <= 2 || value[0] != '{' || value[value.Length - 1] != '}') continue;
+                            if (value.Length <= 2 || value[0] != OPEN_BRACE || value[value.Length - 1] != CLOSED_BRACE) continue;
                             string testParamName = value.Substring(1, value.Length - 2);
                             if (links.Any(l => l.TestParamName == testParamName)) continue;
                             links.Add(new BPTInputLink(bpParam.ComponentParamName, component.Name, testParamName));
@@ -1706,7 +1788,7 @@ namespace HpToolsLauncher
             }
             catch (COMException ex)
             {
-                ConsoleWriter.WriteLine(string.Format("Warning: Could not read the parameter links of '{0}': {1}", test.TestName, ex.Message));
+                ConsoleWriter.WriteLine(string.Format(LINK_READ_WARN_FORMAT, test.TestName, ex.Message));
             }
             return links;
         }
@@ -1716,7 +1798,7 @@ namespace HpToolsLauncher
         /// </summary>
         private void RestoreBPTTestParams()
         {
-            foreach (KeyValuePair<ITSTest3, string> pair in _bptOriginalDataObjs)
+            foreach (KeyValuePair<ITSTest3, object> pair in _bptOriginalDataObjs)
             {
                 try
                 {
@@ -1763,7 +1845,7 @@ namespace HpToolsLauncher
             }
             );
 
-            test["TC_EPARAMS"] = xmlParams.ToString();
+            test[TC_EPARAMS] = xmlParams.ToString();
             test.Post();
         }
 
@@ -1977,7 +2059,7 @@ namespace HpToolsLauncher
                     try
                     {
                         //duration and status are updated according to the run
-                        qTest.Runtime = TimeSpan.FromSeconds(currentTest.LastRun.Field("RN_DURATION"));
+                        qTest.Runtime = TimeSpan.FromSeconds(currentTest.LastRun.Field(RN_DURATION));
                     }
                     catch
                     {
@@ -2045,7 +2127,7 @@ namespace HpToolsLauncher
             ITestSet targetTestSet,
             string currentTestSetInstances,
             double timeout,
-            IExecutionStatus executionStatus, 
+            IExecutionStatus executionStatus,
             Stopwatch sw,
             ref ITSTest prevTest,
             ref ITSTest currentTest,
@@ -2272,7 +2354,7 @@ namespace HpToolsLauncher
                 }
 
                 // get the path here...
-                ConsoleWriter.WriteLineWithTime(Resources.AlmRunnerTestCompleteCaption + " " 
+                ConsoleWriter.WriteLineWithTime(Resources.AlmRunnerTestCompleteCaption + " "
                                                 + "\"" + testPath + "\\" + prevTest.Name + "\", "
                                                 + Resources.AlmRunnerRunIdCaption + " " + runId
                                                 + "\n-------------------------------------------------------------------------------------------------------");
@@ -2348,27 +2430,27 @@ namespace HpToolsLauncher
 
             switch (qcTestStatus.Status)
             {
-                case "Waiting":
+                case WAITING:
                     return TestState.Waiting;
-                case "Error":
+                case ERROR:
                     return TestState.Error;
-                case "No Run":
+                case NO_RUN:
                     return TestState.NoRun;
-                case "Running":
-                case "Connecting":
+                case RUNNING:
+                case CONNECTING:
                     return TestState.Running;
-                case "Success":
-                case "Finished":
-                case "FinishedPassed":
+                case SUCCESS:
+                case FINISHED:
+                case FINISHED_PASSED:
                     {
-                        if (qcTestStatus.Message.Contains("warning"))
+                        if (qcTestStatus.Message.Contains(QC_WARNING_TEXT))
                         {
                             return TestState.Warning;
                         }
 
                         return TestState.Passed;
                     }
-                case "FinishedFailed":
+                case FINISHED_FAILED:
                     return TestState.Failed;
             }
             return TestState.Unknown;
@@ -2399,7 +2481,7 @@ namespace HpToolsLauncher
                 foreach (IStep s in stepList)
                 {
                     if (s.Status == "Failed")
-                        failedMsg.AppendLine(s["ST_DESCRIPTION"]);
+                        failedMsg.AppendLine(s[ST_DESCRIPTION]);
                 }
                 return failedMsg.ToString();
             }
