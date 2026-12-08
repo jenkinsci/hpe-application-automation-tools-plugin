@@ -115,6 +115,7 @@ namespace HpToolsLauncher
         private const string DP_MD_COLS_XPATH = "/DATAPACKET/METADATA/COLUMNS";
         private const string ITERATION_XML = "<DATAPACKET data_type=\"manual\"><CONFIGURATION><SELECTION first_sel_row=\"-1\" last_sel_row=\"-1\" /></CONFIGURATION><METADATA><COLUMNS /></METADATA><ROWADATA><ROW /></ROWADATA></DATAPACKET>";
         private const string INSTANCE_PARAMS_LOG_FORMAT = "Instance {0} ('{1}'); Jenkins parameter names: {2}";
+        private const string BUILD_ITERATION_XML_MSG = "Build iteration from Test Plan parameter links.";
         private const string LINK_READ_WARN_FORMAT = "Warning: Could not read the parameter links of '{0}': {1}";
         private const string NO_LINKED_INPUT_ERR_FORMAT = "Test instance '{0}' has no saved Test Iterations and no linked input matched the supplied parameters. Verify the Test Plan input links or configure Test Iterations in Test Lab. Test set not started.";
         private const string NO_MATCHING_COL_ERR_FORMAT = "No supplied parameter matched a Test Iterations column of '{0}'. Test set not started.";
@@ -1662,7 +1663,7 @@ namespace HpToolsLauncher
                 return doc;
             }
 
-            ConsoleWriter.WriteLine("No saved packet returned; attempting to generate one manual iteration from Test Plan links.");
+            ConsoleWriter.WriteLine(BUILD_ITERATION_XML_MSG);
             links = GetBPTParamLinks(test);
             doc.LoadXml(ITERATION_XML);
             if (!AddBPTIterationCols(doc, @params, links))
