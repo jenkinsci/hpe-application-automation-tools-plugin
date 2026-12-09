@@ -50,7 +50,7 @@ public final class JenkinsUtils {
 
     /**
      * Returns the current executor node from the Run instance.
-     * @param build current job
+
      * @return executor
      */
     @CheckForNull
