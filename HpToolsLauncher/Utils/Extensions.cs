@@ -226,6 +226,11 @@ namespace HpToolsLauncher.Utils
             return (s1 == null || s2 == null) ? (s1 == s2) : s1.Equals(s2, StringComparison.OrdinalIgnoreCase);
         }
 
+        public static bool StartsWithIgnoreCase(this string s1, string s2)
+        {
+            return (s1 == null || s2 == null) ? (s1 == s2) : s1.StartsWith(s2, StringComparison.OrdinalIgnoreCase);
+        }
+
         /// <summary>
         /// Compares a range of the buffer against the given value, without extracting the range into a string first.
         /// </summary>
