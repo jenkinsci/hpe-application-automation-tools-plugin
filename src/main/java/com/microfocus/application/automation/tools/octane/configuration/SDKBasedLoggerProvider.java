@@ -42,7 +42,9 @@ import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.message.DefaultFlowMessageFactory;
 import org.apache.logging.log4j.message.EntryMessage;
+import org.apache.logging.log4j.message.FlowMessageFactory;
 import org.apache.logging.log4j.message.Message;
 import org.apache.logging.log4j.message.MessageFactory;
 import org.apache.logging.log4j.util.MessageSupplier;
@@ -837,6 +839,11 @@ public final class SDKBasedLoggerProvider {
         @Override
         public <MF extends MessageFactory> MF getMessageFactory() {
             return null;
+        }
+
+        @Override
+        public FlowMessageFactory getFlowMessageFactory() {
+            return new DefaultFlowMessageFactory();
         }
 
         @Override
