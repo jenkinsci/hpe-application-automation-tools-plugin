@@ -41,6 +41,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace HpToolsLauncher.Utils
 {
@@ -245,13 +246,27 @@ namespace HpToolsLauncher.Utils
             return true;
         }
 
-        public static bool In(this string str, bool ignoreCase, params string[] values)
+        public static bool InEx(this string str, params string[] values)
         {
-            if (ignoreCase)
-            {
-                return values != null && values.Any((string s) => EqualsIgnoreCase(str, s));
-            }
-            return In(str, values);
+            return values != null && values.Any((string s) => EqualsIgnoreCase(str, s));
+        }
+
+        public static bool EquivalentTo(this string left, string right)
+        {
+            if (left.EqualsIgnoreCase(right)) return true;
+            return RemoveIterationSuffix(left).EqualsIgnoreCase(RemoveIterationSuffix(right));
+        }
+
+        public static bool MatchesSuppliedParamName(this string almName, string suppliedName)
+        {
+            if (almName.EqualsIgnoreCase(suppliedName)) return true;
+            return RemoveIterationSuffix(almName).EqualsIgnoreCase(suppliedName);
+        }
+
+        private static string RemoveIterationSuffix(string value)
+        {
+            if (value.IsNullOrWhiteSpace()) return string.Empty;
+            return Regex.Replace(value, @"\s*\[\d+\]$", string.Empty);
         }
 
         public static bool In<T>(this T obj, params T[] values)
@@ -275,5 +290,9 @@ namespace HpToolsLauncher.Utils
             return source.Where(s => !string.Equals(s, value, comparison)).ToArray();
         }
 
+        public static bool IsNullOrEmpty<T>(this IEnumerable<T> source)
+        {
+            return source == null || !source.Any();
+        }
     }
 }
