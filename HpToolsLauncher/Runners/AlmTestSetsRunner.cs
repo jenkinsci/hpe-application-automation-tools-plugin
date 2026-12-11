@@ -88,6 +88,7 @@ namespace HpToolsLauncher
         private const string EXECUTION_EVENT_NOTIFICATION = "Execution Event Notification";
         private readonly string _emailSummaryReceivers;
         private const string TC_DATA_OBJ = "TC_DATA_OBJ";
+        private const string TC_ITERATIONS = "TC_ITERATIONS";
         private const string TC_STATUS = "TC_STATUS";
         private const string TC_EPARAMS = "TC_EPARAMS";
         private const string ST_DESCRIPTION = "ST_DESCRIPTION";
@@ -113,6 +114,7 @@ namespace HpToolsLauncher
         private const string COLS_XPATH = "//COLUMNS/COLUMN";
         private const string ROWS_XPATH = "//ROWADATA/ROW";
         private const string DP_MD_COLS_XPATH = "/DATAPACKET/METADATA/COLUMNS";
+        private const string DP_SELECTION_XPATH = "/DATAPACKET/CONFIGURATION/SELECTION";
         private const string ITERATION_XML = "<DATAPACKET data_type=\"manual\"><CONFIGURATION><SELECTION first_sel_row=\"-1\" last_sel_row=\"-1\" /></CONFIGURATION><METADATA><COLUMNS /></METADATA><ROWADATA><ROW /></ROWADATA></DATAPACKET>";
         private const string INSTANCE_PARAMS_LOG_FORMAT = "Instance {0} ('{1}'); Jenkins parameter names: {2}";
         private const string BUILD_ITERATION_XML_MSG = "Build iteration from Test Plan parameter links.";
@@ -1607,7 +1609,7 @@ namespace HpToolsLauncher
                     break;
                 case BUSINESS_PROCESS:
                 case FLOW:
-                    return SetBPTTestParams(test, @params);
+                    return SetTestIterationParams(test, @params);
             }
             return null;
         }
@@ -1619,7 +1621,7 @@ namespace HpToolsLauncher
         /// <param name="test">The Business Process test instance.</param>
         /// <param name="params">The parameter values to apply.</param>
         /// <returns>null on success, otherwise the error message.</returns>
-        private string SetBPTTestParams(ITSTest3 test, List<TestParameter> @params)
+        private string SetTestIterationParams(ITSTest3 test, List<TestParameter> @params)
         {
             if (@params.Count == 0) return null;
 
@@ -1640,8 +1642,12 @@ namespace HpToolsLauncher
                 if (!_bptOriginalDataObjs.ContainsKey(test))
                     _bptOriginalDataObjs[test] = originalDataObj;
 
+                XmlNodeList rows = EnsureIterationSelectionAndGetRows(doc);
+                if (rows != null && rows.Count > 0)
+                    test[TC_ITERATIONS] = string.Format("1;0;{0}", rows.Count - 1);
                 test[TC_DATA_OBJ] = doc.OuterXml;
                 test.Post();
+                test.Refresh();
                 return null;
             }
             catch (Exception ex)
@@ -1650,6 +1656,17 @@ namespace HpToolsLauncher
                     return string.Format(APPLY_ERR_FORMAT, test.TestName, ex.Message);
                 throw;
             }
+        }
+
+        private static XmlNodeList EnsureIterationSelectionAndGetRows(XmlDocument doc)
+        {
+            XmlElement selection = doc.SelectSingleNode(DP_SELECTION_XPATH) as XmlElement;
+            XmlNodeList rows = doc.SelectNodes(ROWS_XPATH);
+            if (selection == null || rows == null || rows.Count == 0) return null;
+
+            selection.SetAttribute("first_sel_row", "0");
+            selection.SetAttribute("last_sel_row", (rows.Count - 1).ToString());
+            return rows;
         }
 
         private static XmlDocument LoadBPTIterationDoc(ITSTest3 test, List<TestParameter> @params, string iterationsXml, out List<BPTInputLink> links, out string error)
@@ -1674,15 +1691,32 @@ namespace HpToolsLauncher
         private static bool AddBPTIterationCols(XmlDocument doc, List<TestParameter> @params, List<BPTInputLink> links)
         {
             XmlNode cols = doc.SelectSingleNode(DP_MD_COLS_XPATH);
-            foreach (BPTInputLink link in links)
+            if (cols == null) return false;
+
+            IEnumerable<string> colNames;
+            if (links.IsNullOrEmpty())
             {
-                if (!HasAnyBPTParam(@params, link.TestParamName, link.ComponentParamName)) continue;
-                XmlElement col = doc.CreateElement(COLUMN);
-                col.SetAttribute(COLUMN_NAME, link.TestParamName);
-                col.SetAttribute(COLUMN_VALUE_TYPE, STRING);
-                cols.AppendChild(col);
+                colNames = @params.Select(p => p.ParamName);
             }
+            else
+            {
+                colNames = links.Where(link => HasAnyBPTParam(@params, link)).Select(link => link.TestParamName);
+            }
+
+            foreach (string colName in colNames.Where(name => !name.IsNullOrWhiteSpace()).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                AddBPTIterationCol(doc, cols, colName);
+            }
+
             return cols.HasChildNodes;
+        }
+
+        private static void AddBPTIterationCol(XmlDocument doc, XmlNode cols, string columnName)
+        {
+            XmlElement col = doc.CreateElement(COLUMN);
+            col.SetAttribute(COLUMN_NAME, columnName);
+            col.SetAttribute(COLUMN_VALUE_TYPE, STRING);
+            cols.AppendChild(col);
         }
 
         private static bool ApplyBPTParams(ITSTest3 test, List<TestParameter> @params, XmlDocument doc, List<BPTInputLink> links)
@@ -1712,28 +1746,28 @@ namespace HpToolsLauncher
         private static TestParameter FindBPTParam(ITSTest3 test, List<TestParameter> @params, XmlElement column, int columnIndex, int columnCount, ref List<BPTInputLink> links)
         {
             string colName = column.GetAttribute(COLUMN_NAME);
-            TestParameter testParam = @params.LastOrDefault(p => colName.EqualsIgnoreCase(p.ParamName));
+            TestParameter testParam = @params.LastOrDefault(p => colName.MatchesAlias(p.ParamName));
             if (testParam != null) return testParam;
 
             if (links == null)
                 links = GetBPTParamLinks(test);
-            BPTInputLink link = links.FirstOrDefault(l => colName == l.TestParamName)
-                             ?? links.FirstOrDefault(l => colName == l.DefaultName)
+            BPTInputLink link = links.FirstOrDefault(l => colName.EquivalentTo(l.TestParamName))
+                             ?? links.FirstOrDefault(l => colName.EquivalentTo(l.DefaultName))
                              ?? (links.Count == columnCount ? links[columnIndex] : null);
             if (link == null) return null;
 
-            testParam = @params.LastOrDefault(p => p.ParamName.EqualsIgnoreCase(link.TestParamName) || p.ParamName.EqualsIgnoreCase(link.ComponentParamName));
+            testParam = @params.LastOrDefault(p => link.TestParamName.MatchesAlias(p.ParamName) || link.ComponentParamName.MatchesAlias(p.ParamName) || link.DefaultName.MatchesAlias(p.ParamName));
             // a stale column name is ignored at runtime (defaults are used), so use the current Test Plan name for this run
-            if (testParam != null && colName != link.TestParamName)
+            if (testParam != null && !colName.EquivalentTo(link.TestParamName))
                 column.SetAttribute(COLUMN_NAME, link.TestParamName);
             return testParam;
         }
 
-        private static bool HasAnyBPTParam(List<TestParameter> @params, string firstName, string secondName)
+        private static bool HasAnyBPTParam(List<TestParameter> @params, BPTInputLink link)
         {
             foreach (TestParameter param in @params)
             {
-                if (param.ParamName.EqualsIgnoreCase(firstName) || param.ParamName.EqualsIgnoreCase(secondName))
+                if (link.TestParamName.MatchesAlias(param.ParamName) || link.ComponentParamName.MatchesAlias(param.ParamName) || link.DefaultName.MatchesAlias(param.ParamName))
                     return true;
             }
             return false;
