@@ -251,13 +251,20 @@ namespace HpToolsLauncher.Utils
             return values != null && values.Any((string s) => EqualsIgnoreCase(str, s));
         }
 
+        /// <summary>
+        /// Determines whether two ALM parameter names match, ignoring a trailing iteration suffix such as " [1]".
+        /// </summary>
         public static bool EquivalentTo(this string left, string right)
         {
             if (left.EqualsIgnoreCase(right)) return true;
             return RemoveIterationSuffix(left).EqualsIgnoreCase(RemoveIterationSuffix(right));
         }
 
-        public static bool MatchesSuppliedParamName(this string almName, string suppliedName)
+        /// <summary>
+        /// Determines whether an ALM parameter name or alias matches a supplied parameter name.
+        /// Removes a trailing iteration suffix from the ALM name only; the supplied name is compared as-is.
+        /// </summary>
+        public static bool MatchesAlias(this string almName, string suppliedName)
         {
             if (almName.EqualsIgnoreCase(suppliedName)) return true;
             return RemoveIterationSuffix(almName).EqualsIgnoreCase(suppliedName);

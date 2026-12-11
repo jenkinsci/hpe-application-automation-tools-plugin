@@ -1746,7 +1746,7 @@ namespace HpToolsLauncher
         private static TestParameter FindBPTParam(ITSTest3 test, List<TestParameter> @params, XmlElement column, int columnIndex, int columnCount, ref List<BPTInputLink> links)
         {
             string colName = column.GetAttribute(COLUMN_NAME);
-            TestParameter testParam = @params.LastOrDefault(p => colName.MatchesSuppliedParamName(p.ParamName));
+            TestParameter testParam = @params.LastOrDefault(p => colName.MatchesAlias(p.ParamName));
             if (testParam != null) return testParam;
 
             if (links == null)
@@ -1756,7 +1756,7 @@ namespace HpToolsLauncher
                              ?? (links.Count == columnCount ? links[columnIndex] : null);
             if (link == null) return null;
 
-            testParam = @params.LastOrDefault(p => link.TestParamName.MatchesSuppliedParamName(p.ParamName) || link.ComponentParamName.MatchesSuppliedParamName(p.ParamName) || link.DefaultName.MatchesSuppliedParamName(p.ParamName));
+            testParam = @params.LastOrDefault(p => link.TestParamName.MatchesAlias(p.ParamName) || link.ComponentParamName.MatchesAlias(p.ParamName) || link.DefaultName.MatchesAlias(p.ParamName));
             // a stale column name is ignored at runtime (defaults are used), so use the current Test Plan name for this run
             if (testParam != null && !colName.EquivalentTo(link.TestParamName))
                 column.SetAttribute(COLUMN_NAME, link.TestParamName);
@@ -1767,7 +1767,7 @@ namespace HpToolsLauncher
         {
             foreach (TestParameter param in @params)
             {
-                if (link.TestParamName.MatchesSuppliedParamName(param.ParamName) || link.ComponentParamName.MatchesSuppliedParamName(param.ParamName) || link.DefaultName.MatchesSuppliedParamName(param.ParamName))
+                if (link.TestParamName.MatchesAlias(param.ParamName) || link.ComponentParamName.MatchesAlias(param.ParamName) || link.DefaultName.MatchesAlias(param.ParamName))
                     return true;
             }
             return false;
