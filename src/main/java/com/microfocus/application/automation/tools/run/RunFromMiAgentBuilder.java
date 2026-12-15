@@ -99,6 +99,9 @@ public class RunFromMiAgentBuilder extends Builder implements SimpleBuildStep {
     private static final String AU_TESTER_CONFIGURATION_FIELD = "au_tester_configuration";
     private static final String LLM_MODELS_FIELD = "LLM_MODELS";
     private static final String ENDPOINT_PARAM_NAME_FIELD = "ENDPOINT_PARAM_NAME";
+    private static final String LLM_VENDOR_FIELD = "LLM_VENDOR";
+    private static final String LLM_AUTH_METHOD_FIELD = "LLM_AUTH_METHOD";
+    private static final String LLM_CREDENTIALS_FIELD = "LLM_CREDENTIALS";
 
     private static final String CONFIGURATION_BLOCK = "CONFIGURATION";
     private static final String RUN_TEST_BLOCK = "RUN_TEST";
@@ -297,7 +300,19 @@ public class RunFromMiAgentBuilder extends Builder implements SimpleBuildStep {
             throw new IOException("[AuTe][ERROR] Run %s has no '%s' in '%s' and no default is set in the Autonomous Tester settings. It must name an Autonomous Tester LLM Configuration credential."
                 .formatted(runId, ENDPOINT_PARAM_NAME_FIELD, LLM_MODELS_FIELD));
         }
-        return readFolderCredentialsJson(build, log, runId, AuTeLlmCredentials.class, logicalName);
+        JSONObject endpoint = readFolderCredentialsJson(build, log, runId, AuTeLlmCredentials.class, logicalName);
+        requireNonBlankField(endpoint, LLM_VENDOR_FIELD, runId, logicalName);
+        requireNonBlankField(endpoint, LLM_AUTH_METHOD_FIELD, runId, logicalName);
+        requireNonBlankField(endpoint, LLM_CREDENTIALS_FIELD, runId, logicalName);
+        return endpoint;
+    }
+
+    private static void requireNonBlankField(JSONObject endpoint, String field, String runId, String logicalName) throws IOException {
+        Object value = endpoint.get(field);
+        if (!(value instanceof String) || StringUtils.isBlank((String) value)) {
+            throw new IOException("[AuTe][ERROR] Run %s: LLM credential '%s' must contain a non-blank string field '%s'."
+                    .formatted(runId, logicalName, field));
+        }
     }
 
     /** Resolves the APLS license named in the Autonomous Tester settings; the run fails when no name is set. */

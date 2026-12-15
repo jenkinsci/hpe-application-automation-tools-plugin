@@ -130,7 +130,7 @@ public class RunFromMiAgentBuilderDynamicConfigTest {
     @Before
     public void registerCredentials() throws Exception {
         spaceFolder = jenkins.jenkins.createProject(Folder.class, "aute-space-a");
-        addFolderCredential(spaceFolder, CREDENTIAL_ID, "{\"apiKey\":\"secret-value\"}");
+        addFolderCredential(spaceFolder, CREDENTIAL_ID, "{\"LLM_VENDOR\":\"GEMINI\",\"LLM_AUTH_METHOD\":\"api-key\",\"LLM_CREDENTIALS\":\"key\",\"apiKey\":\"secret-value\"}");
         addFolderCredential(spaceFolder, new AuTeAplsLicenseCredentials(CredentialsScope.GLOBAL, APLS_CREDENTIAL_ID,
                 "desc", Secret.fromString("{\"AUTOPASS_HOST\":\"apls.example\",\"AUTOPASS_TOKEN\":\"apls-token\"}")));
         MiAgentGlobalConfiguration.getInstance().setAplsLicenseParamName(APLS_CREDENTIAL_ID);
@@ -301,11 +301,32 @@ public class RunFromMiAgentBuilderDynamicConfigTest {
         assertRunRejected("apls-missing", "No 'Autonomous Tester APLS License JSON Configuration' credential with id 'other-apls'");
     }
 
+    @Test
+    public void perform_rejectsLlmCredentialWithMissingOrBlankRequiredField() throws Exception {
+        addFolderCredential(spaceFolder, "missing-vendor", "{\"LLM_AUTH_METHOD\":\"api-key\",\"LLM_CREDENTIALS\":\"key\"}");
+        addFolderCredential(spaceFolder, "blank-vendor", "{\"LLM_VENDOR\":\"  \",\"LLM_AUTH_METHOD\":\"api-key\",\"LLM_CREDENTIALS\":\"key\"}");
+        addFolderCredential(spaceFolder, "missing-auth", "{\"LLM_VENDOR\":\"GEMINI\",\"LLM_CREDENTIALS\":\"key\"}");
+        addFolderCredential(spaceFolder, "blank-auth", "{\"LLM_VENDOR\":\"GEMINI\",\"LLM_AUTH_METHOD\":\"\",\"LLM_CREDENTIALS\":\"key\"}");
+        addFolderCredential(spaceFolder, "missing-creds", "{\"LLM_VENDOR\":\"GEMINI\",\"LLM_AUTH_METHOD\":\"api-key\"}");
+        addFolderCredential(spaceFolder, "blank-creds", "{\"LLM_VENDOR\":\"GEMINI\",\"LLM_AUTH_METHOD\":\"api-key\",\"LLM_CREDENTIALS\":\" \"}");
+
+        assertRunRejected("llm-missing-vendor", "must contain a non-blank string field 'LLM_VENDOR'", "missing-vendor");
+        assertRunRejected("llm-blank-vendor", "must contain a non-blank string field 'LLM_VENDOR'", "blank-vendor");
+        assertRunRejected("llm-missing-auth", "must contain a non-blank string field 'LLM_AUTH_METHOD'", "missing-auth");
+        assertRunRejected("llm-blank-auth", "must contain a non-blank string field 'LLM_AUTH_METHOD'", "blank-auth");
+        assertRunRejected("llm-missing-creds", "must contain a non-blank string field 'LLM_CREDENTIALS'", "missing-creds");
+        assertRunRejected("llm-blank-creds", "must contain a non-blank string field 'LLM_CREDENTIALS'", "blank-creds");
+    }
+
     private void assertRunRejected(String workspaceName, String expectedError) throws Exception {
+        assertRunRejected(workspaceName, expectedError, CREDENTIAL_ID);
+    }
+
+    private void assertRunRejected(String workspaceName, String expectedError, String credentialId) throws Exception {
         File buildWorkspace = newBuildWorkspace(workspaceName);
         Launcher launcher = mock(Launcher.class);
         String convertedTests = "{\"data\":[{\"id\":\"6001\",\"au_tester_configuration\":"
-                + "{\"LLM_MODELS\":{\"ENDPOINT_PARAM_NAME\":\"" + CREDENTIAL_ID + "\"}}}]}";
+                + "{\"LLM_MODELS\":{\"ENDPOINT_PARAM_NAME\":\"" + credentialId + "\"}}}]}";
         Run<?, ?> build = mockBuild(convertedTests);
 
         new RunFromMiAgentBuilder().perform(build, new FilePath(buildWorkspace), launcher, mockListener());
@@ -321,11 +342,11 @@ public class RunFromMiAgentBuilderDynamicConfigTest {
     public void perform_resolvesLlmCredentialsOnlyFromTheImmediateJobFolder() throws Exception {
         Folder team = spaceFolder.createProject(Folder.class, "team");
         Folder otherSpace = jenkins.jenkins.createProject(Folder.class, "aute-space-b");
-        addFolderCredential(team, CREDENTIAL_ID, "{\"apiKey\":\"team-value\"}");
+        addFolderCredential(team, CREDENTIAL_ID, "{\"LLM_VENDOR\":\"GEMINI\",\"LLM_AUTH_METHOD\":\"api-key\",\"LLM_CREDENTIALS\":\"key\",\"apiKey\":\"team-value\"}");
         addFolderCredential(team, new AuTeAplsLicenseCredentials(CredentialsScope.GLOBAL, APLS_CREDENTIAL_ID,
             "desc", Secret.fromString("{\"AUTOPASS_HOST\":\"apls.example\",\"AUTOPASS_TOKEN\":\"apls-token\"}")));
-        addFolderCredential(spaceFolder, "space-only", "{\"apiKey\":\"space-value\"}");
-        addFolderCredential(otherSpace, "other-space", "{\"apiKey\":\"other-value\"}");
+        addFolderCredential(spaceFolder, "space-only", "{\"LLM_VENDOR\":\"GEMINI\",\"LLM_AUTH_METHOD\":\"api-key\",\"LLM_CREDENTIALS\":\"key\",\"apiKey\":\"space-value\"}");
+        addFolderCredential(otherSpace, "other-space", "{\"LLM_VENDOR\":\"GEMINI\",\"LLM_AUTH_METHOD\":\"api-key\",\"LLM_CREDENTIALS\":\"key\",\"apiKey\":\"other-value\"}");
         SystemCredentialsProvider.getInstance().getCredentials().add(new AuTeLlmCredentials(
                 CredentialsScope.GLOBAL, "global-only", "desc", Secret.fromString("{\"apiKey\":\"global-value\"}")));
 
