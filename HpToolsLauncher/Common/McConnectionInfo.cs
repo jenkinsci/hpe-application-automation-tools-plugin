@@ -257,14 +257,14 @@ namespace HpToolsLauncher
                 string[] arr = mcServerUrl.Split(COLON, StringSplitOptions.RemoveEmptyEntries);
                 if (arr.Length == 1)
                 {
-                    if (arr[0].Trim().In(true, HTTP, HTTPS))
+                    if (arr[0].Trim().InEx(HTTP, HTTPS))
                         throw new ArgumentException(string.Format(Resources.McInvalidUrl, mcServerUrl));
                     HostAddress = arr[0].TrimEnd(SLASH);
                     HostPort = _useSSL ? PORT_443 : PORT_8080;
                 }
                 else if (arr.Length == 2)
                 {
-                    if (arr[0].Trim().In(true, HTTP, HTTPS))
+                    if (arr[0].Trim().InEx(HTTP, HTTPS))
                     {
                         HostAddress = arr[1].Trim(SLASH);
                         HostPort = _useSSL ? PORT_443 : PORT_8080;
