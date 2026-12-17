@@ -14,7 +14,8 @@ when the file is not a valid JSON object.
 
 The top-level blocks are `BROWSER`, `AGENT`, `LLM_MODELS`, and `ENVIRONMENT`, each a
 JSON object. Only `LLM_MODELS` is required; the build fails before any run when it is
-missing or not a JSON object. Use valid JSON: double-quoted names and strings,
+missing or not a JSON object, and its test runs are reported as skipped with that reason.
+Use valid JSON: double-quoted names and strings,
 unquoted numbers, booleans, and `null`, with no comments or trailing commas.
 
 Values below are examples, not defaults. Check your mi-agent version for required

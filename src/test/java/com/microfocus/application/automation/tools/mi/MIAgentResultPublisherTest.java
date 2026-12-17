@@ -55,15 +55,21 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import org.mockito.ArgumentCaptor;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
+import java.io.RandomAccessFile;
 import java.lang.reflect.Method;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
@@ -699,6 +705,105 @@ public class MIAgentResultPublisherTest {
     }
 
     @Test
+    public void perform_attachmentOverPerFileLimit_isSkippedWithWarning() throws Exception {
+        Run<?, ?> run = mock(FreeStyleBuild.class);
+        FilePath workspace = new FilePath(tempFolder.getRoot());
+        Map<String, byte[]> screenshots = new LinkedHashMap<>();
+        screenshots.put("screenshot_s11_1.jpg", "small-img".getBytes(StandardCharsets.UTF_8));
+        screenshots.put("screenshot_s12_2.jpg", new byte[(int) MIAgentConstants.Limits.DEFAULT_MAX_ATTACHMENT_SIZE_BYTES + 1]);
+        writeRunWithScreenshots(workspace, "2442", screenshots);
+
+        List<String> bulkBodies = new ArrayList<>();
+        MIAgentResultPublisher publisher = attachmentPublisher(bulkBodies);
+        ByteArrayOutputStream log = new ByteArrayOutputStream();
+
+        publisher.perform(run, workspace, mock(Launcher.class), listenerWritingTo(log));
+
+        assertEquals(1, bulkBodies.size());
+        assertTrue(bulkBodies.get(0).contains("screenshot_s11_1.jpg"));
+        assertTrue(bulkBodies.get(0).contains("small-img"));
+        assertFalse(bulkBodies.get(0).contains("screenshot_s12_2.jpg"));
+        assertTrue(log.toString(StandardCharsets.UTF_8).contains("skipping attachment screenshot_s12_2.jpg"));
+        assertEquals(MIAgentResultPublisher.MIAgentPublishSummary.Status.PUBLISHED, captureSummary(run).getStatus());
+        verify(run, never()).setResult(any());
+    }
+
+    @Test
+    public void perform_raisedPerFileLimit_isCappedToBulkRequestSize() throws Exception {
+        Run<?, ?> run = mock(FreeStyleBuild.class);
+        FilePath workspace = new FilePath(tempFolder.getRoot());
+        Map<String, byte[]> screenshots = new LinkedHashMap<>();
+        screenshots.put("screenshot_s11_1.jpg", "small-img".getBytes(StandardCharsets.UTF_8));
+        FilePath runFolder = writeRunWithScreenshots(workspace, "2443", screenshots);
+        File oversized = new File(runFolder.child("images").getRemote(), "screenshot_s12_2.jpg");
+        try (RandomAccessFile file = new RandomAccessFile(oversized, "rw")) {
+            file.setLength(MIAgentResultPublisher.BULK_REQUEST_MAX_SIZE_BYTES);
+        }
+
+        List<String> bulkBodies = new ArrayList<>();
+        ByteArrayOutputStream log = new ByteArrayOutputStream();
+        System.setProperty(MIAgentConstants.Limits.MAX_ATTACHMENT_SIZE_PROPERTY, String.valueOf(Long.MAX_VALUE));
+        try {
+            attachmentPublisher(bulkBodies).perform(run, workspace, mock(Launcher.class), listenerWritingTo(log));
+        } finally {
+            System.clearProperty(MIAgentConstants.Limits.MAX_ATTACHMENT_SIZE_PROPERTY);
+        }
+
+        assertEquals(1, bulkBodies.size());
+        assertTrue(bulkBodies.get(0).contains("screenshot_s11_1.jpg"));
+        assertFalse(bulkBodies.get(0).contains("screenshot_s12_2.jpg"));
+        assertTrue(log.toString(StandardCharsets.UTF_8).contains("skipping attachment screenshot_s12_2.jpg"));
+    }
+
+    @Test
+    public void perform_attachmentsOverBuildLimit_areSkippedWithWarning() throws Exception {
+        Run<?, ?> run = mock(FreeStyleBuild.class);
+        FilePath workspace = new FilePath(tempFolder.getRoot());
+        Map<String, byte[]> screenshots = new LinkedHashMap<>();
+        screenshots.put("screenshot_s11_1.jpg", "img-01".getBytes(StandardCharsets.UTF_8));
+        screenshots.put("screenshot_s12_2.jpg", "img-02".getBytes(StandardCharsets.UTF_8));
+        writeRunWithScreenshots(workspace, "2542", screenshots);
+
+        List<String> bulkBodies = new ArrayList<>();
+        MIAgentResultPublisher publisher = attachmentPublisher(bulkBodies);
+        ByteArrayOutputStream log = new ByteArrayOutputStream();
+
+        System.setProperty(MIAgentConstants.Limits.MAX_BUILD_ATTACHMENTS_SIZE_PROPERTY, "10");
+        try {
+            publisher.perform(run, workspace, mock(Launcher.class), listenerWritingTo(log));
+        } finally {
+            System.clearProperty(MIAgentConstants.Limits.MAX_BUILD_ATTACHMENTS_SIZE_PROPERTY);
+        }
+
+        assertEquals(1, bulkBodies.size());
+        assertTrue(bulkBodies.get(0).contains("screenshot_s11_1.jpg") ^ bulkBodies.get(0).contains("screenshot_s12_2.jpg"));
+        assertTrue(log.toString(StandardCharsets.UTF_8).contains("skipping 1 attachment(s); the build reached its 10 byte attachment limit"));
+        assertEquals(MIAgentResultPublisher.MIAgentPublishSummary.Status.PUBLISHED, captureSummary(run).getStatus());
+    }
+
+    @Test
+    public void perform_resultFileOverReadLimit_setsInvalidAndFailure() throws Exception {
+        Run<?, ?> run = mock(FreeStyleBuild.class);
+        FilePath workspace = new FilePath(tempFolder.getRoot());
+        FilePath runFolder = writeRunWithScreenshots(workspace, "2642", Map.of());
+        JSONObject result = new JSONObject();
+        result.put("description", "x".repeat(64 * 1024));
+        runFolder.child(MIAgentConstants.RUN_STEPS_RESULT_FILE_NAME).write(result.toJSONString(), StandardCharsets.UTF_8.name());
+
+        System.setProperty(MIAgentConstants.Limits.MAX_RESULT_FILE_SIZE_PROPERTY, String.valueOf(16 * 1024));
+        try {
+            attachmentPublisher(new ArrayList<>()).perform(run, workspace, mock(Launcher.class), mockListener());
+        } finally {
+            System.clearProperty(MIAgentConstants.Limits.MAX_RESULT_FILE_SIZE_PROPERTY);
+        }
+
+        MIAgentResultPublisher.MIAgentPublishSummary summary = captureSummary(run);
+        assertEquals(MIAgentResultPublisher.MIAgentPublishSummary.Status.INVALID, summary.getStatus());
+        assertTrue(summary.getMessage().contains("byte limit"));
+        verify(run).setResult(Result.FAILURE);
+    }
+
+    @Test
     public void perform_twoAttachmentUploadsFail_setsPartialFailureAndReportsBothFiles() throws Exception {
         Run<?, ?> run = mock(FreeStyleBuild.class);
         TaskListener listener = mockListener();
@@ -1058,5 +1163,60 @@ public class MIAgentResultPublisherTest {
         TaskListener listener = mock(TaskListener.class);
         when(listener.getLogger()).thenReturn(new PrintStream(System.out));
         return listener;
+    }
+
+    private TaskListener listenerWritingTo(ByteArrayOutputStream log) {
+        TaskListener listener = mock(TaskListener.class);
+        when(listener.getLogger()).thenReturn(new PrintStream(log, true, StandardCharsets.UTF_8));
+        return listener;
+    }
+
+    /** Writes a passed run with the given screenshots and a manifest listing it; returns the run folder. */
+    private FilePath writeRunWithScreenshots(FilePath workspace, String runId, Map<String, byte[]> screenshots) throws Exception {
+        FilePath resultRoot = MIAgentConstants.resultRoot(workspace);
+        FilePath runFolder = resultRoot.child(runId);
+        FilePath imagesFolder = runFolder.child("images");
+        imagesFolder.mkdirs();
+        for (Map.Entry<String, byte[]> screenshot : screenshots.entrySet()) {
+            Files.write(new File(imagesFolder.getRemote(), screenshot.getKey()).toPath(), screenshot.getValue());
+        }
+
+        JSONObject nativeStatus = new JSONObject();
+        nativeStatus.put("name", "passed");
+        JSONObject runResult = new JSONObject();
+        runResult.put("native_status", nativeStatus);
+        runFolder.child(MIAgentConstants.RUN_STEPS_RESULT_FILE_NAME).write(runResult.toJSONString(), StandardCharsets.UTF_8.name());
+
+        JSONObject runEntry = new JSONObject();
+        runEntry.put("runId", runId);
+        runEntry.put("runFolder", runFolder.getRemote());
+        JSONArray runs = new JSONArray();
+        runs.add(runEntry);
+        JSONObject manifest = new JSONObject();
+        manifest.put("schemaVersion", "1.0");
+        manifest.put("runs", runs);
+        resultRoot.child(MIAgentConstants.MANIFEST_FILE_NAME).write(manifest.toJSONString(), StandardCharsets.UTF_8.name());
+        return runFolder;
+    }
+
+    /** Publisher whose bulk attachment requests succeed; each multipart body is read while the request executes. */
+    private MIAgentResultPublisher attachmentPublisher(List<String> bulkBodies) {
+        OctaneClient client = mockOctaneClient("http://octane.example", "1001");
+        MIAgentResultPublisher publisher = new MIAgentResultPublisher();
+        publisher.setConfigurationId("cfg");
+        publisher.setWorkspaceId("2001");
+        publisher.setOctaneClientProvider(instanceId -> client);
+        publisher.setOctaneRequestExecutor(ignoringFieldMetadata((ignored, request) -> {
+            String url = extractRequestUrl(request);
+            if (url != null && url.endsWith("/attachments/bulk")) {
+                try {
+                    bulkBodies.add(extractRequestBody(request));
+                } catch (Exception e) {
+                    throw new IOException(e);
+                }
+            }
+            return mockResponse(200);
+        }));
+        return publisher;
     }
 }

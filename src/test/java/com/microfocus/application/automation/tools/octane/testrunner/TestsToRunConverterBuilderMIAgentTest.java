@@ -46,6 +46,7 @@ import com.hp.octane.integrations.services.configuration.ConfigurationService;
 import com.hp.octane.integrations.services.rest.OctaneRestClient;
 import com.hp.octane.integrations.services.rest.RestService;
 import com.hp.octane.integrations.utils.SdkConstants;
+import com.microfocus.application.automation.tools.mi.AuTeSetupFailure;
 import hudson.EnvVars;
 import hudson.FilePath;
 import hudson.Launcher;
@@ -200,7 +201,10 @@ public class TestsToRunConverterBuilderMIAgentTest {
         builder.perform(build, new FilePath(tempFolder.getRoot()), mock(Launcher.class), listener);
 
         verify(build).setResult(Result.FAILURE);
-        verify(build, never()).addAction(any());
+        ArgumentCaptor<Action> actionCaptor = ArgumentCaptor.forClass(Action.class);
+        verify(build).addAction(actionCaptor.capture());
+        AuTeSetupFailure failure = (AuTeSetupFailure) actionCaptor.getValue();
+        assertTrue(failure.getReason().startsWith("Failed to convert tests to run:"));
         // Current converter flow resolves metadata and runs from Octane before validating each test's runId.
         verify(mockRestClient, times(2)).execute(any());
     }

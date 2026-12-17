@@ -47,6 +47,11 @@ import com.hp.octane.integrations.services.rest.OctaneRestClient;
 import com.hp.octane.integrations.utils.SdkStringUtils;
 import com.hp.octane.integrations.executor.TestToRunData;
 import com.hp.octane.integrations.executor.TestsToRunConverter;
+import com.microfocus.application.automation.tools.mi.MIAgentConstants.EntityFields;
+import com.microfocus.application.automation.tools.mi.MIAgentConstants.EntityTypes;
+import com.microfocus.application.automation.tools.mi.MIAgentConstants.Limits;
+import com.microfocus.application.automation.tools.mi.MIAgentConstants.Manifest;
+import com.microfocus.application.automation.tools.mi.MIAgentConstants.ResultFileTooLargeException;
 import com.microfocus.application.automation.tools.octane.executor.UftConstants;
 import hudson.Extension;
 import hudson.FilePath;
@@ -72,25 +77,26 @@ import org.kohsuke.stapler.DataBoundSetter;
 
 import javax.annotation.Nonnull;
 import java.io.Serial;
-import java.io.ByteArrayOutputStream;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.EOFException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.io.PrintStream;
+import java.io.SequenceInputStream;
 import java.io.Serializable;
 import java.nio.charset.StandardCharsets;
 import java.net.SocketException;
 import java.net.URLEncoder;
 import java.net.SocketTimeoutException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Post-build publisher for MI Agent (Autonomous-Tester / AuTe) results.
@@ -103,34 +109,33 @@ public class MIAgentResultPublisher extends Recorder implements SimpleBuildStep,
     @Serial
     private static final long serialVersionUID = 1L;
 
-    private static final String RESULT_FOLDER = MIAgentConstants.RESULT_FOLDER;
-    private static final String MANIFEST_NAME = MIAgentConstants.MANIFEST_FILE_NAME;
-    private static final String RUN_STEPS_RESULT_FILE = MIAgentConstants.RUN_STEPS_RESULT_FILE_NAME;
-    private static final Pattern SCREENSHOT_RE = Pattern.compile("^screenshot_(?<stepId>[^_]+)_");
-    private static final List<String> SUPPORTED_MANIFEST_VERSIONS = List.of("1.0");
-    private static final String APP_JSON = "application/json";
-    private static final String RUN_NATIVE_STATUS_PREFIX = "list_node.run_native_status.";
+    // testsToRun parameter holding the Octane run id, used to report setup failures on each run.
     private static final String RUN_ID_PARAMETER = "runId";
-    private static final String EXECUTION_RESULTS_FIELD = "execution_results";
-    private static final String DURATION_FIELD = "duration";
-    private static final String EXECUTION_RESULTS_METADATA_QUERY = "\"entity_name='run_manual';name='execution_results'\"";
+
+    // Octane REST requests and responses.
+    private static final String APP_JSON = "application/json";
+    private static final Map<String, String> BASE_HEADERS = Map.of("accept", APP_JSON, OctaneRestClient.CLIENT_TYPE_HEADER, OctaneRestClient.CLIENT_TYPE_VALUE);
+    private static final Map<String, String> JSON_HEADERS = headersWithContentType(APP_JSON);
+    private static final String RETURN_RESPONSE_IMMEDIATELY_HEADER = "RETURN_RESPONSE_IMMEDIATELY";
+    private static final String RETURN_RESPONSE_IMMEDIATELY_VALUE = "true";
+    private static final String EXECUTION_RESULTS_METADATA_QUERY = "\"entity_name='%s';name='%s'\""
+            .formatted(EntityTypes.RUN_MANUAL, EntityFields.EXECUTION_RESULTS);
+    private static final String STACK_TRACE_FIELD = "stack_trace";
+
+    // Bulk attachment upload; batches stay within the execution service defaults.
+    private static final String ENTITY_PART_NAME = "entity";
+    private static final String CONTENT_PART_NAME = "content";
+    private static final byte[] CRLF_BYTES = "\r\n".getBytes(StandardCharsets.UTF_8);
+    private static final int BULK_ATTACHMENTS_LIMIT = 50;
+    static final long BULK_REQUEST_MAX_SIZE_BYTES = BULK_ATTACHMENTS_LIMIT * Limits.DEFAULT_MAX_ATTACHMENT_SIZE_BYTES;
+    private static final long MULTIPART_PER_ATTACHMENT_OVERHEAD_BYTES = 512L;
+
+    // Retries and log output.
     private static final int MAX_UPDATE_ATTEMPTS = 3;
     private static final long RETRY_DELAY_MS = 1000L;
     private static final int MAX_EXCEPTION_STACK_FRAMES = 7;
     private static final String WARN_PREFIX = "[WARN]";
     private static final String ERROR_PREFIX = "[ERROR]";
-    private static final String CONTENT_PART_NAME = "content";
-    private static final String ENTITY_PART_NAME = "entity";
-    private static final String RETURN_RESPONSE_IMMEDIATELY_HEADER = "RETURN_RESPONSE_IMMEDIATELY";
-    private static final String RETURN_RESPONSE_IMMEDIATELY_VALUE = "true";
-    private static final byte[] CRLF_BYTES = "\r\n".getBytes(StandardCharsets.UTF_8);
-    // Keep bulk requests in practical limits similar to execution-service defaults.
-    private static final int BULK_ATTACHMENTS_LIMIT = 50;
-    private static final long BULK_ATTACHMENT_SIZE_ESTIMATE_BYTES = 1_048_576L;
-    private static final long BULK_REQUEST_MAX_SIZE_BYTES = BULK_ATTACHMENTS_LIMIT * BULK_ATTACHMENT_SIZE_ESTIMATE_BYTES;
-    private static final long MULTIPART_PER_ATTACHMENT_OVERHEAD_BYTES = 512L;
-    private static final Map<String, String> BASE_HEADERS = Map.of("accept", APP_JSON, OctaneRestClient.CLIENT_TYPE_HEADER, OctaneRestClient.CLIENT_TYPE_VALUE);
-    private static final Map<String, String> JSON_HEADERS = headersWithContentType(APP_JSON);
 
     private String configurationId;
     private String workspaceId;
@@ -201,14 +206,14 @@ public class MIAgentResultPublisher extends Recorder implements SimpleBuildStep,
 
             if (!resultRoot.exists()) {
                 summary.setStatus(MIAgentPublishSummary.Status.NO_RESULTS);
-                summary.setMessage("Result folder '" + RESULT_FOLDER + "' was not found under workspace.");
+                summary.setMessage("Result folder '" + MIAgentConstants.RESULT_FOLDER + "' was not found under workspace.");
                 return;
             }
 
-            FilePath manifestPath = resultRoot.child(MANIFEST_NAME);
+            FilePath manifestPath = resultRoot.child(MIAgentConstants.MANIFEST_FILE_NAME);
             if (!manifestPath.exists()) {
                 summary.setStatus(MIAgentPublishSummary.Status.NO_RESULTS);
-                summary.setMessage("Manifest '" + MANIFEST_NAME + "' not found under '" + RESULT_FOLDER + "'.");
+                summary.setMessage("Manifest '" + MIAgentConstants.MANIFEST_FILE_NAME + "' not found under '" + MIAgentConstants.RESULT_FOLDER + "'.");
                 return;
             }
 
@@ -217,7 +222,7 @@ public class MIAgentResultPublisher extends Recorder implements SimpleBuildStep,
 
             PublishContext ctx = createPublishContext();
             boolean executionResultsFieldDefined = isExecutionResultsFieldDefined(ctx, log);
-            JSONArray runs = (JSONArray) manifest.get("runs");
+            JSONArray runs = (JSONArray) manifest.get(Manifest.RUNS);
             List<String> failures = new ArrayList<>();
             int publishedSteps = 0;
             int totalSteps = 0;
@@ -265,9 +270,9 @@ public class MIAgentResultPublisher extends Recorder implements SimpleBuildStep,
     }
 
     /**
-     * A setup step aborted the build before the converter ran, so nothing was executed and no result
-     * files exist. The run IDs are still in the raw {@code testsToRun} parameter, which is enough to
-     * mark every test run skipped and show why on its description.
+     * A setup step (configuration copy, preflight, test conversion, runner setup) failed before any run was
+     * executed, so no result files exist. The run IDs are still in the raw {@code testsToRun} parameter, which
+     * is enough to mark every test run skipped and show why on its description.
      */
     private void publishSetupFailure(Run<?, ?> run,
                                      TaskListener listener,
@@ -291,7 +296,7 @@ public class MIAgentResultPublisher extends Recorder implements SimpleBuildStep,
                 continue;
             }
             try {
-                updateRunStatus(runId, RUN_NATIVE_STATUS_PREFIX + "skipped", reason, null, null, ctx, log);
+                updateRunStatus(runId, MIAgentConstants.RUN_NATIVE_STATUS_PREFIX + "skipped", reason, null, null, ctx, log);
                 published++;
             } catch (InterruptedException e) {
                 throw e;
@@ -316,20 +321,28 @@ public class MIAgentResultPublisher extends Recorder implements SimpleBuildStep,
         if (!manifest.exists()) {
             throw new MIAgentValidationException("Manifest '" + manifest.getRemote() + "' not found.");
         }
-        Object parsed = JSONValue.parse(manifest.readToString());
-        if (!(parsed instanceof JSONObject)) {
+        Object parsed = JSONValue.parse(readResultFile(manifest));
+        if (!(parsed instanceof JSONObject manifestObject)) {
             throw new MIAgentValidationException("Manifest must be a JSON object.");
         }
-        return (JSONObject) parsed;
+        return manifestObject;
+    }
+
+    private String readResultFile(FilePath file) throws IOException, InterruptedException, MIAgentValidationException {
+        try {
+            return MIAgentConstants.readResultFile(file);
+        } catch (ResultFileTooLargeException e) {
+            throw new MIAgentValidationException(e.getMessage());
+        }
     }
 
     void validateManifest(JSONObject manifest) throws MIAgentValidationException {
-        String schemaVersion = manifest.getAsString("schemaVersion");
-        if (StringUtils.isBlank(schemaVersion) || !SUPPORTED_MANIFEST_VERSIONS.contains(schemaVersion)) {
+        String schemaVersion = manifest.getAsString(Manifest.SCHEMA_VERSION);
+        if (StringUtils.isBlank(schemaVersion) || !Manifest.SUPPORTED_SCHEMA_VERSIONS.contains(schemaVersion)) {
             throw new MIAgentValidationException("Unsupported manifest version: " + schemaVersion
-                    + ". Supported: " + SUPPORTED_MANIFEST_VERSIONS);
+                    + ". Supported: " + Manifest.SUPPORTED_SCHEMA_VERSIONS);
         }
-        Object runsValue = manifest.get("runs");
+        Object runsValue = manifest.get(Manifest.RUNS);
         if (!(runsValue instanceof JSONArray runs) || runs.isEmpty()) {
             throw new MIAgentValidationException("Manifest contains no runs.");
         }
@@ -354,29 +367,30 @@ public class MIAgentResultPublisher extends Recorder implements SimpleBuildStep,
             throw new MIAgentValidationException("Invalid Octane configuration.");
         }
 
-        return new PublishContext(client, conf.getUrl(), conf.getSharedSpace(), workspaceId);
+        return new PublishContext(client, conf.getUrl(), conf.getSharedSpace(), workspaceId,
+                new AttachmentBudget(Limits.maxBuildAttachmentsSizeBytes()));
     }
 
     private RunPublishData parseRunPublishData(FilePath resultRoot, JSONObject runItem, PrintStream log) throws IOException, InterruptedException, MIAgentValidationException {
-        String runId = runItem.getAsString("runId");
-        String runFolderPath = runItem.getAsString("runFolder");
+        String runId = runItem.getAsString(Manifest.RUN_ID);
+        String runFolderPath = runItem.getAsString(Manifest.RUN_FOLDER);
         if (StringUtils.isBlank(runId) || StringUtils.isBlank(runFolderPath)) {
             throw new MIAgentValidationException("Manifest run entry is missing runId/runFolder.");
         }
         log.println("parseRunPublishData: runId=" + runId + ", runFolder=" + runFolderPath);
 
         FilePath runFolder = resolveRunFolder(resultRoot, runFolderPath, runId);
-        FilePath resultFile = runFolder.child(RUN_STEPS_RESULT_FILE);
+        FilePath resultFile = runFolder.child(MIAgentConstants.RUN_STEPS_RESULT_FILE_NAME);
         if (!resultFile.exists()) {
             throw new MIAgentValidationException("Missing run_steps_result.json for run " + runId);
         }
 
-        Object parsedResult = JSONValue.parse(resultFile.readToString());
-        if (!(parsedResult instanceof JSONObject)) {
+        Object parsedResult = JSONValue.parse(readResultFile(resultFile));
+        if (!(parsedResult instanceof JSONObject runResult)) {
             throw new MIAgentValidationException("run_steps_result.json is not a JSON object for run " + runId);
         }
 
-        return new RunPublishData(runId, runFolder, (JSONObject) parsedResult);
+        return new RunPublishData(runId, runFolder, runResult);
     }
 
     private FilePath resolveRunFolder(FilePath resultRoot, String runFolderPath, String runId)
@@ -418,16 +432,17 @@ public class MIAgentResultPublisher extends Recorder implements SimpleBuildStep,
                                               boolean executionResultsFieldDefined,
                                               PrintStream log,
                                               List<String> failures) throws InterruptedException, IOException {
-        String overallStatusId = toListNodeStatusId((JSONObject) runData.runResult().get("native_status"));
+        JSONObject runResult = runData.runResult();
+        String overallStatusId = toListNodeStatusId((JSONObject) runResult.get(EntityFields.NATIVE_STATUS));
         if (StringUtils.isBlank(overallStatusId)) {
-            overallStatusId = RUN_NATIVE_STATUS_PREFIX + "failed";
+            overallStatusId = MIAgentConstants.RUN_NATIVE_STATUS_PREFIX + "failed";
         }
 
-        String runDescription = runData.runResult().get("description") == null ? null : String.valueOf(runData.runResult().get("description"));
+        String runDescription = runResult.get(EntityFields.DESCRIPTION) == null ? null : String.valueOf(runResult.get(EntityFields.DESCRIPTION));
         Object executionResults = executionResultsFieldDefined
-                ? runData.runResult().get(EXECUTION_RESULTS_FIELD)
+                ? runResult.get(EntityFields.EXECUTION_RESULTS)
                 : null;
-        Object duration = runData.runResult().get(DURATION_FIELD);
+        Object duration = runResult.get(EntityFields.DURATION);
 
         try {
             updateRunStatus(runData.runId(), overallStatusId, runDescription, executionResults, duration, ctx, log);
@@ -442,20 +457,20 @@ public class MIAgentResultPublisher extends Recorder implements SimpleBuildStep,
 
         int publishedSteps = 0;
         int totalSteps = 0;
-        JSONObject runSteps = (JSONObject) runData.runResult().get("run_steps");
-        JSONArray steps = runSteps == null ? null : (JSONArray) runSteps.get("data");
+        JSONObject runSteps = (JSONObject) runResult.get(EntityFields.RUN_STEPS);
+        JSONArray steps = runSteps == null ? null : (JSONArray) runSteps.get(EntityFields.DATA);
         if (steps != null) {
             for (Object item : steps) {
                 if (!(item instanceof JSONObject step)) {
                     continue;
                 }
                 totalSteps++;
-                String stepId = String.valueOf(step.get("id"));
-                String stepStatusId = toListNodeStatusId((JSONObject) step.get("result"));
+                String stepId = String.valueOf(step.get(EntityFields.ID));
+                String stepStatusId = toListNodeStatusId((JSONObject) step.get(EntityFields.RESULT));
                 if (StringUtils.isBlank(stepId) || StringUtils.isBlank(stepStatusId)) {
                     continue;
                 }
-                String actual = step.get("actual") == null ? null : String.valueOf(step.get("actual"));
+                String actual = step.get(EntityFields.ACTUAL) == null ? null : String.valueOf(step.get(EntityFields.ACTUAL));
                 try {
                     updateRunStep(stepId, stepStatusId, actual, ctx, log);
                     publishedSteps++;
@@ -490,7 +505,7 @@ public class MIAgentResultPublisher extends Recorder implements SimpleBuildStep,
             assertSuccess(response, "Field metadata request failed");
 
             JSONObject metadata = (JSONObject) JSONValue.parse(response.getBody());
-            JSONArray fields = metadata == null ? null : (JSONArray) metadata.get("data");
+            JSONArray fields = metadata == null ? null : (JSONArray) metadata.get(EntityFields.DATA);
             if (fields != null && !fields.isEmpty()) {
                 return true;
             }
@@ -504,18 +519,15 @@ public class MIAgentResultPublisher extends Recorder implements SimpleBuildStep,
     private void updateRunStatus(String runId, String statusId, String description, Object executionResults,
                                  Object duration, PublishContext ctx, PrintStream log) throws IOException, InterruptedException {
         JSONObject payload = new JSONObject();
-        JSONObject status = new JSONObject();
-        status.put("type", "list_node");
-        status.put("id", statusId);
-        payload.put("native_status", status);
+        payload.put(EntityFields.NATIVE_STATUS, listNodeReference(statusId));
         if (StringUtils.isNotBlank(description)) {
-            payload.put("description", description);
+            payload.put(EntityFields.DESCRIPTION, description);
         }
         if (executionResults != null) {
-            payload.put(EXECUTION_RESULTS_FIELD, executionResults);
+            payload.put(EntityFields.EXECUTION_RESULTS, executionResults);
         }
         if (duration != null) {
-            payload.put(DURATION_FIELD, duration);
+            payload.put(EntityFields.DURATION, duration);
         }
 
         log.println("updateRunStatus: statusId=" + statusId + (duration instanceof Number durationMillis
@@ -528,12 +540,9 @@ public class MIAgentResultPublisher extends Recorder implements SimpleBuildStep,
 
     private void updateRunStep(String stepId, String statusId, String actual, PublishContext ctx, PrintStream log) throws IOException, InterruptedException {
         JSONObject payload = new JSONObject();
-        JSONObject status = new JSONObject();
-        status.put("type", "list_node");
-        status.put("id", statusId);
-        payload.put("result", status);
+        payload.put(EntityFields.RESULT, listNodeReference(statusId));
         if (actual != null) {
-            payload.put("actual", actual);
+            payload.put(EntityFields.ACTUAL, actual);
         }
 
         String url = String.format("%s/api/shared_spaces/%s/workspaces/%s/run_steps/%s", ctx.baseUrl(), ctx.sharedSpaceId(), ctx.workspaceId(), stepId);
@@ -541,21 +550,47 @@ public class MIAgentResultPublisher extends Recorder implements SimpleBuildStep,
         assertSuccess(response, "Update run step failed for step " + stepId);
     }
 
+    private static JSONObject listNodeReference(String statusId) {
+        JSONObject status = new JSONObject();
+        status.put(EntityFields.TYPE, EntityTypes.LIST_NODE);
+        status.put(EntityFields.ID, statusId);
+        return status;
+    }
+
     private void uploadAttachments(RunPublishData runData, PublishContext ctx, PrintStream log, List<String> failures)
             throws InterruptedException, IOException {
+        FilePath images = runData.runFolder().child(MIAgentConstants.IMAGES_FOLDER);
+        if (!images.exists()) {
+            return;
+        }
+
+        // Capped so one screenshot always fits a single bulk request, even when the property is raised.
+        long maxAttachmentSize = Math.min(Limits.maxAttachmentSizeBytes(),
+                BULK_REQUEST_MAX_SIZE_BYTES - MULTIPART_PER_ATTACHMENT_OVERHEAD_BYTES);
         List<AttachmentUploadData> attachmentUploads = new ArrayList<>();
-        FilePath images = runData.runFolder().child("images");
-        if (images.exists()) {
-            FilePath[] imgs = images.list("screenshot_*.jpg");
-            for (FilePath shot : imgs) {
-                String name = shot.getName();
-                Matcher m = SCREENSHOT_RE.matcher(name);
-                if (!m.find()) {
-                    continue;
-                }
-                String stepId = m.group("stepId");
-                attachmentUploads.add(new AttachmentUploadData(shot, name, "owner_run_step", "run_step", stepId));
+        int skippedOverBuildLimit = 0;
+        for (FilePath shot : images.list(MIAgentConstants.SCREENSHOT_GLOB)) {
+            String name = shot.getName();
+            Matcher m = MIAgentConstants.SCREENSHOT_FILE_NAME.matcher(name);
+            if (!m.find()) {
+                continue;
             }
+            long size = shot.length();
+            if (size > maxAttachmentSize) {
+                log.println("%s Run %s: skipping attachment %s (%s bytes); the per-file limit is %s bytes (system property %s)."
+                        .formatted(WARN_PREFIX, runData.runId(), name, size, maxAttachmentSize, Limits.MAX_ATTACHMENT_SIZE_PROPERTY));
+                continue;
+            }
+            if (!ctx.attachmentBudget().tryReserve(size)) {
+                skippedOverBuildLimit++;
+                continue;
+            }
+            attachmentUploads.add(new AttachmentUploadData(shot, name, size, EntityFields.OWNER_RUN_STEP, EntityTypes.RUN_STEP, m.group("stepId")));
+        }
+        if (skippedOverBuildLimit > 0) {
+            log.println("%s Run %s: skipping %s attachment(s); the build reached its %s byte attachment limit (system property %s)."
+                    .formatted(WARN_PREFIX, runData.runId(), skippedOverBuildLimit, ctx.attachmentBudget().limitBytes(),
+                            Limits.MAX_BUILD_ATTACHMENTS_SIZE_PROPERTY));
         }
 
         if (attachmentUploads.isEmpty()) {
@@ -594,15 +629,13 @@ public class MIAgentResultPublisher extends Recorder implements SimpleBuildStep,
         return builder.toString();
     }
 
-    private List<List<AttachmentUploadData>> createAttachmentBatches(List<AttachmentUploadData> uploads)
-            throws IOException, InterruptedException {
+    private List<List<AttachmentUploadData>> createAttachmentBatches(List<AttachmentUploadData> uploads) {
         List<List<AttachmentUploadData>> batches = new ArrayList<>();
         List<AttachmentUploadData> currentBatch = new ArrayList<>();
         long currentBatchSize = 0L;
 
         for (AttachmentUploadData upload : uploads) {
-            long fileSize = upload.file().length();
-            long estimatedPartSize = fileSize + MULTIPART_PER_ATTACHMENT_OVERHEAD_BYTES;
+            long estimatedPartSize = upload.size() + MULTIPART_PER_ATTACHMENT_OVERHEAD_BYTES;
 
             if (!currentBatch.isEmpty()
                     && (currentBatch.size() >= BULK_ATTACHMENTS_LIMIT
@@ -623,48 +656,45 @@ public class MIAgentResultPublisher extends Recorder implements SimpleBuildStep,
         return batches;
     }
 
-    private void uploadAttachmentsBulk(PublishContext ctx, List<AttachmentUploadData> uploads)
-            throws IOException, InterruptedException {
+    private void uploadAttachmentsBulk(PublishContext ctx, List<AttachmentUploadData> uploads) throws IOException {
         String boundary = "----MIAgentBoundary" + UUID.randomUUID();
         String url = String.format("%s/api/shared_spaces/%s/workspaces/%s/attachments/bulk", ctx.baseUrl(), ctx.sharedSpaceId(), ctx.workspaceId());
-        byte[] bodyBytes = buildBulkMultipartBodyBytes(boundary, uploads);
         Map<String, String> headers = headersWithContentType("multipart/form-data; boundary=" + boundary);
         headers.put(RETURN_RESPONSE_IMMEDIATELY_HEADER, RETURN_RESPONSE_IMMEDIATELY_VALUE);
-        try (ByteArrayInputStream bodyStream = new ByteArrayInputStream(bodyBytes)) {
+        // The SDK copies the body into memory once so it can resend it after re-authentication;
+        // a lazy body avoids a second copy here and opens one screenshot at a time.
+        try (InputStream body = bulkMultipartBody(boundary, uploads)) {
             OctaneRequest request = buildOctaneRequest(
                     HttpMethod.POST,
                     url,
                     headers,
-                    bodyStream);
+                    body);
             OctaneResponse response = octaneRequestExecutor.execute(ctx.client(), request);
             assertSuccess(response, "Bulk attachment upload failed");
         }
     }
 
-    private byte[] buildBulkMultipartBodyBytes(String boundary, List<AttachmentUploadData> uploads)
-            throws IOException, InterruptedException {
-        ByteArrayOutputStream requestBody = new ByteArrayOutputStream();
+    private InputStream bulkMultipartBody(String boundary, List<AttachmentUploadData> uploads) {
+        List<InputStream> parts = new ArrayList<>();
         for (AttachmentUploadData upload : uploads) {
             String entityJson = buildAttachmentEntityJson(upload.fileName(), upload.ownerField(), upload.ownerType(), upload.ownerId());
             String mime = resolveMime(upload.fileName());
-            requestBody.write(createFormField(ENTITY_PART_NAME, "blob", APP_JSON, entityJson, boundary));
-            requestBody.write(createFilePart(CONTENT_PART_NAME, upload.fileName(), mime, boundary));
-            try (InputStream fileStream = upload.file().read()) {
-                fileStream.transferTo(requestBody);
-            }
-            requestBody.write(CRLF_BYTES);
+            parts.add(new ByteArrayInputStream(createFormField(ENTITY_PART_NAME, "blob", APP_JSON, entityJson, boundary)));
+            parts.add(new ByteArrayInputStream(createFilePart(CONTENT_PART_NAME, upload.fileName(), mime, boundary)));
+            parts.add(new LazyFileInputStream(upload.file()));
+            parts.add(new ByteArrayInputStream(CRLF_BYTES));
         }
-        requestBody.write(("--" + boundary + "--").getBytes(StandardCharsets.UTF_8));
-        requestBody.write(CRLF_BYTES);
-        return requestBody.toByteArray();
+        parts.add(new ByteArrayInputStream(("--" + boundary + "--").getBytes(StandardCharsets.UTF_8)));
+        parts.add(new ByteArrayInputStream(CRLF_BYTES));
+        return new SequenceInputStream(Collections.enumeration(parts));
     }
 
     private String buildAttachmentEntityJson(String fileName, String ownerField, String ownerType, String ownerId) {
         JSONObject entity = new JSONObject();
-        entity.put("name", fileName);
+        entity.put(EntityFields.NAME, fileName);
         JSONObject owner = new JSONObject();
-        owner.put("type", ownerType);
-        owner.put("id", ownerId);
+        owner.put(EntityFields.TYPE, ownerType);
+        owner.put(EntityFields.ID, ownerId);
         entity.put(ownerField, owner);
         return entity.toJSONString();
     }
@@ -764,11 +794,11 @@ public class MIAgentResultPublisher extends Recorder implements SimpleBuildStep,
 
     private String toListNodeStatusId(JSONObject statusObject) {
         if (statusObject != null) {
-            String id = firstNonBlank(statusObject.getAsString("id"), statusObject.getAsString("logical_name"));
-            if (StringUtils.isNotBlank(id) && id.startsWith("list_node.")) {
+            String id = firstNonBlank(statusObject.getAsString(EntityFields.ID), statusObject.getAsString(EntityFields.LOGICAL_NAME));
+            if (StringUtils.isNotBlank(id) && id.startsWith(MIAgentConstants.LIST_NODE_ID_PREFIX)) {
                 return id;
             }
-            String byName = mapStatusName(statusObject.getAsString("name"));
+            String byName = mapStatusName(statusObject.getAsString(EntityFields.NAME));
             if (StringUtils.isNotBlank(byName)) {
                 return byName;
             }
@@ -789,7 +819,7 @@ public class MIAgentResultPublisher extends Recorder implements SimpleBuildStep,
             case "needsattention" -> "needs_attention";
             default -> null;
         };
-        return suffix == null ? null : RUN_NATIVE_STATUS_PREFIX + suffix;
+        return suffix == null ? null : MIAgentConstants.RUN_NATIVE_STATUS_PREFIX + suffix;
     }
 
     private String firstNonBlank(String... values) {
@@ -851,12 +881,12 @@ public class MIAgentResultPublisher extends Recorder implements SimpleBuildStep,
             return text;
         }
         Object parsed = JSONValue.parse(text);
-        if (parsed instanceof JSONObject obj && obj.containsKey("stack_trace")) {
+        if (parsed instanceof JSONObject obj && obj.containsKey(STACK_TRACE_FIELD)) {
             JSONObject copy = new JSONObject();
             copy.putAll(obj);
-            Object stackTraceObj = obj.get("stack_trace");
+            Object stackTraceObj = obj.get(STACK_TRACE_FIELD);
             if (stackTraceObj instanceof String stackTrace) {
-                copy.put("stack_trace", truncateByLines(stackTrace, MAX_EXCEPTION_STACK_FRAMES));
+                copy.put(STACK_TRACE_FIELD, truncateByLines(stackTrace, MAX_EXCEPTION_STACK_FRAMES));
             }
             return copy.toJSONString();
         }
@@ -970,11 +1000,76 @@ public class MIAgentResultPublisher extends Recorder implements SimpleBuildStep,
         OctaneResponse execute(OctaneClient client, OctaneRequest request) throws IOException;
     }
 
-    private record PublishContext(OctaneClient client, String baseUrl, String sharedSpaceId, String workspaceId) {}
+    private record PublishContext(OctaneClient client, String baseUrl, String sharedSpaceId, String workspaceId,
+                                  AttachmentBudget attachmentBudget) {}
 
     private record RunPublishData(String runId, FilePath runFolder, JSONObject runResult) {}
 
     private record RunPublishResult(int publishedSteps, int totalSteps) {}
 
-    private record AttachmentUploadData(FilePath file, String fileName, String ownerField, String ownerType, String ownerId) {}
+    private record AttachmentUploadData(FilePath file, String fileName, long size, String ownerField, String ownerType, String ownerId) {}
+
+    /** Screenshot bytes one build may still upload; shared by all runs of a publish. */
+    private static final class AttachmentBudget {
+        private final long limitBytes;
+        private long remainingBytes;
+
+        AttachmentBudget(long limitBytes) {
+            this.limitBytes = limitBytes;
+            this.remainingBytes = limitBytes;
+        }
+
+        long limitBytes() {
+            return limitBytes;
+        }
+
+        boolean tryReserve(long bytes) {
+            if (bytes > remainingBytes) {
+                return false;
+            }
+            remainingBytes -= bytes;
+            return true;
+        }
+    }
+
+    /** Opens the file on first read so a multipart body holds at most one open screenshot. */
+    private static final class LazyFileInputStream extends InputStream {
+        private final FilePath file;
+        private InputStream delegate;
+
+        LazyFileInputStream(FilePath file) {
+            this.file = file;
+        }
+
+        private InputStream delegate() throws IOException {
+            if (delegate == null) {
+                try {
+                    delegate = file.read();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    InterruptedIOException interrupted = new InterruptedIOException("Interrupted while opening " + file.getRemote());
+                    interrupted.initCause(e);
+                    throw interrupted;
+                }
+            }
+            return delegate;
+        }
+
+        @Override
+        public int read() throws IOException {
+            return delegate().read();
+        }
+
+        @Override
+        public int read(@Nonnull byte[] b, int off, int len) throws IOException {
+            return delegate().read(b, off, len);
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (delegate != null) {
+                delegate.close();
+            }
+        }
+    }
 }

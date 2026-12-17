@@ -48,12 +48,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hp.octane.integrations.executor.TestsToRunConverter;
 import com.microfocus.application.automation.tools.mi.AuTeAplsLicenseCredentials;
 import com.microfocus.application.automation.tools.mi.AuTeLlmCredentials;
+import com.microfocus.application.automation.tools.mi.AuTeSetupFailure;
 import com.microfocus.application.automation.tools.mi.MIAgentConstants;
 import com.microfocus.application.automation.tools.model.LoggedJenkinsRule;
 import com.microfocus.application.automation.tools.settings.MiAgentGlobalConfiguration;
 import hudson.EnvVars;
 import hudson.FilePath;
 import hudson.Launcher;
+import hudson.model.Action;
 import hudson.model.FreeStyleBuild;
 import hudson.model.FreeStyleProject;
 import hudson.model.Job;
@@ -252,15 +254,19 @@ public class RunFromMiAgentBuilderDynamicConfigTest {
         Files.writeString(new File(buildWorkspace, "default-configuration.json").toPath(),
                 "{\"BROWSER\":{},\"AGENT\":{},\"ENVIRONMENT\":{}}");
         Launcher launcher = mock(Launcher.class);
+        Run<?, ?> build = mockBuild("{\"data\":[{\"id\":\"3002\"}]}");
 
         try {
-            new RunFromMiAgentBuilder().perform(mockBuild("{\"data\":[{\"id\":\"3002\"}]}"),
-                    new FilePath(buildWorkspace), launcher, mockListener());
+            new RunFromMiAgentBuilder().perform(build, new FilePath(buildWorkspace), launcher, mockListener());
             fail("Expected IOException for a configuration without an LLM_MODELS block");
         } catch (IOException e) {
             assertTrue(e.getMessage().contains("must contain an 'LLM_MODELS' JSON object"));
         }
         verify(launcher, never()).launch();
+        ArgumentCaptor<Action> actionCaptor = ArgumentCaptor.forClass(Action.class);
+        verify(build, times(2)).addAction(actionCaptor.capture());
+        AuTeSetupFailure failure = (AuTeSetupFailure) actionCaptor.getAllValues().get(1);
+        assertTrue(failure.getReason().contains("must contain an 'LLM_MODELS' JSON object"));
     }
 
     /** ENVIRONMENT is optional in the file; Jenkins creates it to pass the run's output folder. */

@@ -39,8 +39,10 @@ package com.microfocus.application.automation.tools.run;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hp.octane.integrations.executor.TestsToRunConverter;
+import com.microfocus.application.automation.tools.mi.AuTeSetupFailure;
 import com.microfocus.application.automation.tools.mi.MIAgentConstants;
 import com.microfocus.application.automation.tools.mi.MIAgentBuildAction;
+import hudson.AbortException;
 import hudson.EnvVars;
 import hudson.FilePath;
 import hudson.Launcher;
@@ -68,9 +70,11 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -121,13 +125,21 @@ public class RunFromMiAgentBuilderTest {
         assertTrue(!new File(tempFolder.getRoot(), MIAgentConstants.RESULT_FOLDER).exists());
     }
 
-    @Test(expected = IOException.class)
-    public void perform_invalidConvertedPayload_throwsIOException() throws Exception {
+    @Test
+    public void perform_invalidConvertedPayload_recordsSetupFailureAndAborts() throws Exception {
         Run<?, ?> build = mockBuild("[]", null);
         TaskListener listener = mockListener();
 
         RunFromMiAgentBuilder builder = new RunFromMiAgentBuilder();
-        builder.perform(build, new FilePath(tempFolder.getRoot()), mock(Launcher.class), listener);
+        try {
+            builder.perform(build, new FilePath(tempFolder.getRoot()), mock(Launcher.class), listener);
+            fail("Expected AbortException for a malformed converted payload");
+        } catch (AbortException e) {
+            ArgumentCaptor<Action> actionCaptor = ArgumentCaptor.forClass(Action.class);
+            verify(build, times(2)).addAction(actionCaptor.capture());
+            AuTeSetupFailure failure = (AuTeSetupFailure) actionCaptor.getAllValues().get(1);
+            assertEquals(e.getMessage(), failure.getReason());
+        }
     }
 
     @Test
@@ -209,6 +221,28 @@ public class RunFromMiAgentBuilderTest {
         assertEquals("list_node.run_native_status.skipped",
                 json.path("run_steps").path("data").get(0).path("result").path("id").asText());
         assertEquals("This run step was skipped", json.path("run_steps").path("data").get(1).path("actual").asText());
+    }
+
+    @Test
+    public void synthesizeSkippedResult_malformedRunSteps_stillWritesSkippedRun() throws Exception {
+        RunFromMiAgentBuilder builder = new RunFromMiAgentBuilder();
+        FilePath runFolder = new FilePath(new File(tempFolder.getRoot(), "mi-agent-results\\1043"));
+        runFolder.mkdirs();
+
+        JSONObject runStepsInput = new JSONObject();
+        runStepsInput.put("id", "1043");
+        runStepsInput.put("run_steps", "not-an-object");
+
+        Method synthesizeMethod = RunFromMiAgentBuilder.class.getDeclaredMethod(
+                "synthesizeSkippedResult", FilePath.class, JSONObject.class, String.class);
+        synthesizeMethod.setAccessible(true);
+        synthesizeMethod.invoke(builder, runFolder, runStepsInput, "credentials missing");
+
+        JsonNode json = MAPPER.readTree(Files.readString(
+                new File(runFolder.child("run_steps_result.json").getRemote()).toPath(), StandardCharsets.UTF_8));
+        assertEquals("list_node.run_native_status.skipped", json.path("native_status").path("id").asText());
+        assertEquals("credentials missing", json.path("description").asText());
+        assertEquals(0, json.path("run_steps").path("data").size());
     }
 
     @Test
@@ -333,6 +367,38 @@ public class RunFromMiAgentBuilderTest {
         assertEquals("Not completed", readStatus.invoke(builder, runFolderWithResult("{\"native_status\":{\"logical_name\":\"list_node.run_native_status.not_completed\"}}")));
         assertEquals("Failed", readStatus.invoke(builder, runFolderWithResult("{\"native_status\":{\"name\":\"Failed\"}}")));
         assertEquals("Failed", readStatus.invoke(builder, runFolderWithResult("{\"id\":\"1\"}")));
+    }
+
+    @Test
+    public void readRunStatus_reportsFailedWhenResultExceedsReadLimit() throws Exception {
+        Method readStatus = RunFromMiAgentBuilder.class.getDeclaredMethod("readRunStatus", FilePath.class);
+        readStatus.setAccessible(true);
+        FilePath folder = runFolderWithResult("{\"native_status\":{\"id\":\"list_node.run_native_status.passed\"}}");
+
+        System.setProperty(MIAgentConstants.Limits.MAX_RESULT_FILE_SIZE_PROPERTY, "16");
+        try {
+            assertEquals("Failed", readStatus.invoke(new RunFromMiAgentBuilder(), folder));
+        } finally {
+            System.clearProperty(MIAgentConstants.Limits.MAX_RESULT_FILE_SIZE_PROPERTY);
+        }
+    }
+
+    @Test
+    public void errorLineCapture_keepsFirstErrorLineAcrossChunkedWrites() throws Exception {
+        RunFromMiAgentBuilder.ErrorLineCapture capture = new RunFromMiAgentBuilder.ErrorLineCapture();
+        byte[] output = "starting\r\nError: ErrorCode: 42 - bad\r\nlater ErrorCode: 7\n".getBytes(StandardCharsets.UTF_8);
+        for (int i = 0; i < output.length; i += 5) {
+            capture.write(output, i, Math.min(5, output.length - i));
+        }
+        assertEquals("Error: ErrorCode: 42 - bad", capture.errorLine());
+
+        RunFromMiAgentBuilder.ErrorLineCapture unterminated = new RunFromMiAgentBuilder.ErrorLineCapture();
+        unterminated.write("ok\nErrorCode: 9 no newline".getBytes(StandardCharsets.UTF_8));
+        assertEquals("ErrorCode: 9 no newline", unterminated.errorLine());
+
+        RunFromMiAgentBuilder.ErrorLineCapture clean = new RunFromMiAgentBuilder.ErrorLineCapture();
+        clean.write("all good\n".getBytes(StandardCharsets.UTF_8));
+        assertNull(clean.errorLine());
     }
 
     private FilePath runFolderWithResult(String json) throws Exception {

@@ -42,8 +42,9 @@ import java.io.Serial;
 import java.io.Serializable;
 
 /**
- * Carries the reason a setup step (configuration copy, preflight) aborted the build to
- * {@link MIAgentResultPublisher}, which reports it on each test run since no results were produced.
+ * Carries the reason a setup step (configuration copy, preflight, test conversion, runner setup) aborted
+ * the build to {@link MIAgentResultPublisher}, which reports it on each test run as skipped since no
+ * results were produced.
  */
 public class AuTeSetupFailure extends InvisibleAction implements Serializable {
 

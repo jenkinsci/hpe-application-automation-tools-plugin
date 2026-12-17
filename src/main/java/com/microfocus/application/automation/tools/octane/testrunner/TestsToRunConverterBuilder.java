@@ -43,6 +43,7 @@ import com.hp.octane.integrations.executor.converters.*;
 import com.hp.octane.integrations.utils.SdkConstants;
 import com.hp.octane.integrations.utils.SdkStringUtils;
 import com.microfocus.application.automation.tools.AlmToolsUtils;
+import com.microfocus.application.automation.tools.mi.AuTeSetupFailure;
 import com.microfocus.application.automation.tools.model.TestsFramework;
 import com.microfocus.application.automation.tools.octane.configuration.ConfigurationValidator;
 import com.microfocus.application.automation.tools.octane.model.processors.projects.JobProcessorFactory;
@@ -201,9 +202,21 @@ public class TestsToRunConverterBuilder extends Builder implements SimpleBuildSt
             }
         } catch (IllegalArgumentException e) {
             printToConsole(listener, "Failed to convert : " + e.getMessage());
+            recordAuTeSetupFailure(build, e);
             build.setResult(Result.FAILURE);
 
             return;
+        } catch (RuntimeException e) {
+            recordAuTeSetupFailure(build, e);
+            throw e;
+        }
+    }
+
+    /** Lets {@code MIAgentResultPublisher} report the conversion failure on every Autonomous Tester run as skipped. */
+    private void recordAuTeSetupFailure(Run<?, ?> build, RuntimeException e) {
+        if (framework != null && TestsToRunFramework.MF_MI_AGENT.value().equals(getFramework())) {
+            build.addAction(new AuTeSetupFailure("Failed to convert tests to run: "
+                    + StringUtils.defaultIfBlank(e.getMessage(), e.getClass().getName())));
         }
     }
 
